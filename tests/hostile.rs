@@ -14,7 +14,7 @@ fn sources() -> Vec<(String, String)> {
             ));
         }
     }
-    assert!(!out.is_empty());
+    assert!(out.len() == 1, "expected one source file, found {}", out.len());
     out
 }
 
