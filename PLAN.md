@@ -9,13 +9,11 @@ A read-only, sans-I/O reader for one FAT volume (FAT12, FAT16, FAT32; exFAT is a
 crate, `exfatkit`, free on the registries when checked on 2026-12-04). It reads a volume through `ByteSource`, never a
 disk: the partition is `diskkit`'s.
 
-## The EFI system partition is not a separate crate
+## The EFI system partition
 
-A UEFI system partition is a FAT volume with conventions on top: the GPT partition type GUID that marks it (that
-belongs to `diskkit`), and well-known paths such as the removable-media boot file and the Windows BCD store (the BCD is
-a registry hive, read by `winhive`). Those conventions live here as a small `efi` module of paths and a lookup, not as
-an `efikit` crate. Split them out only when a consumer needs more than that. Every path and GUID is read from the UEFI
-specification before it is written (`docs/sources.md`), never from memory.
+A UEFI system partition is a FAT volume with conventions on top. The GPT type GUID that marks it belongs to `diskkit`, and the
+well-known paths (removable-media boot file, the Windows BCD store, which is a registry hive for `winhive`) belong to
+`efikit` (`../efikit/PLAN.md`). This crate keeps no EFI constants: it reads FAT.
 
 ## Name (checked 2026-12-04)
 
