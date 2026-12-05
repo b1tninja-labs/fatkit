@@ -1,6 +1,12 @@
 # Instructions for coding agents
 
-`fatkit` is a Rust crate (edition 2024, MSRV 1.85). Read `docs/layout.md` before adding modules.
+`fatkit` is a Rust crate (edition 2024, MSRV 1.85). Read `docs/layout.md` before adding modules. `PLAN.md` is the plan and the ladder, `ROADMAP.md` the obligation matrix, the
+hostile-input caps and the open owner decisions, `docs/sources.md` what was read and what is not in the corpus. The stack
+layout and owner decisions are in `../diskkit/PLAN.md`. This crate is a read-only, sans-I/O reader for one FAT12/16/32
+volume; it is modelled on `../vhdkit`. It is not registered in `PORTFOLIO.md` or `projecthub`; the coordinator does that.
+
+**State on 2026-12-04 (M0): there is no parser code and nothing is `[ok]`.** The FAT specification is not in the corpus,
+so every layout fact is unverified (`docs/sources.md`).
 
 ## Commands
 
@@ -20,3 +26,16 @@ Run these from this directory; all four must pass before a change is done.
 - Write scratch output outside the repository; `git add -A` will commit it.
 - A test that cannot fail is not a test: break the code once, watch it fail, revert.
 - Commit messages carry no AI attribution trailer.
+- **No layout, offset, constant, threshold, section number or formula from memory.** Every `fat.*` row that needs one is
+  blocked on the specification text (`ROADMAP.md` D-F1). Cite the section in `docs/sources.md` in the same change as the
+  row that uses it. If the text is still absent, do not build the row; say so.
+- Do not decide FAT12/16/32 from the BPB type string. The rule is the cluster-count rule, once read (`fat.kind`).
+- Read-only. The reader never writes; FSInfo values are hints and never bound a read, an index or a loop.
+- Check before allocating: no length, count, cluster number or offset from the image sizes an allocation or a loop before
+  it is checked against the source and a cap (`ROADMAP.md`, "Hostile-input caps").
+- No EFI constants here: the system-partition GUID is `diskkit`'s, EFI paths are `efikit`'s.
+- `ROADMAP.md` rows are `Status | Obligation | Anchor | Test`; a row is `[ok]` only when the tests it names exist and
+  would fail if the behaviour regressed. Tests for unbuilt rows are `#[ignore]` stubs under `tests/` whose reason names
+  the row id; fill them in, never delete them.
+- Do not delete a markdown heading; the pre-commit hook refuses it.
+- No dependency without a stated licence reason; there is none today.
