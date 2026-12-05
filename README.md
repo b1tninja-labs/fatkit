@@ -42,17 +42,22 @@ short entry, otherwise the short name (non-ASCII bytes of the OEM code page show
 
 ## Command line
 
-`fatkit-cli` (a separate crate in this workspace, so this crate keeps no I/O) lists a directory and reads a file from a
-raw volume image, opened read-only:
+`fatkit-cli` (a separate crate in this workspace, so this crate keeps no I/O) is a read-only tool over the library:
+`info`, `ls` (long names shown, `-r` for the tree), `stat`, `cat` and `extract` on a raw volume image, human or `--json`
+output, with a cap on what `cat` and `extract` write that `--max-bytes` raises explicitly. `extract` never overwrites
+and cleans names that come from the volume. See `fatkit-cli/README.md` for the plan and what is not done (opening a
+partition of a VHDX by path).
 
 ```text
-cargo run -p fatkit-cli -- info  volume.img
-cargo run -p fatkit-cli -- ls    volume.img /EFI/Microsoft/Boot
-cargo run -p fatkit-cli -- cat   volume.img /EFI/Boot/bootx64.efi > bootx64.efi
+cargo run -p fatkit-cli -- info    volume.img
+cargo run -p fatkit-cli -- ls -r   volume.img /EFI
+cargo run -p fatkit-cli -- stat    volume.img /EFI/Boot/bootx64.efi
+cargo run -p fatkit-cli -- cat     volume.img /EFI/Boot/bootx64.efi > bootx64.efi
+cargo run -p fatkit-cli -- extract volume.img /EFI ./efi-copy
 ```
 
-`--offset N --length N` before the image selects a volume inside a larger raw disk image (for example a partition found
-with a partition-table reader). It does not parse partition tables or container formats such as VHDX.
+`--offset N --length N` selects a volume inside a larger raw disk image. The tool does not read partition tables or
+container formats such as VHDX.
 
 ## Status
 

@@ -1,0 +1,201 @@
+//! `extract`: copy a file or a directory tree out of the volume onto this machine.
+//!
+//! Names come from an untrusted volume, so every component is cleaned before it touches the file system, nothing
+//! is ever overwritten (files are created new), the total is checked against the cap before the first byte is
+//! written, and the library's depth cap and cycle check bound the tree.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use fatkit::ByteSource;
+use fatkit::dir::Entry;
+use fatkit::dirent::ShortClass;
+use fatkit::volume::{DirRef, Volume};
+
+/// The most entries one extraction handles (policy).
+pub const MAX_EXTRACT_ENTRIES: u64 = 100_000;
+
+const RESERVED: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+/// One path component made safe to create on any common host file system. The result is never empty, `.` or `..`,
+/// never contains a separator or a control character, never ends in a dot or a space and is never a device name.
+pub fn clean_component(name: &str) -> String {
+    let mut s: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    while s.ends_with('.') || s.ends_with(' ') {
+        s.pop();
+    }
+    if s.is_empty() {
+        return "_".to_string();
+    }
+    let stem = s.split('.').next().unwrap_or("").to_ascii_uppercase();
+    if RESERVED.contains(&stem.as_str()) {
+        s.insert(0, '_');
+    }
+    s
+}
+
+/// What an extraction did.
+pub struct Summary {
+    pub files: u64,
+    pub directories: u64,
+    pub bytes: u64,
+}
+
+fn copy_file<S: ByteSource>(vol: &Volume<S>, entry: &Entry, dest: &Path) -> Result<u64, String> {
+    let mut out = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dest)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                format!(
+                    "{}: already exists (two names collide after cleaning); extract never overwrites",
+                    dest.display()
+                )
+            } else {
+                format!("{}: {e}", dest.display())
+            }
+        })?;
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut offset = 0u64;
+    loop {
+        let n = vol
+            .read_file(entry, offset, &mut buf)
+            .map_err(|e| format!("{}: {e}", entry.name()))?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&buf[..n])
+            .map_err(|e| format!("{}: {e}", dest.display()))?;
+        offset += n as u64;
+    }
+    Ok(offset)
+}
+
+/// Extract `entry` (a file, or a directory as `dir`) to `dest`, which must not exist.
+pub fn extract<S: ByteSource>(
+    vol: &Volume<S>,
+    entry: Option<&Entry>,
+    dest: &Path,
+    max_bytes: u64,
+) -> Result<Summary, String> {
+    if dest.exists() {
+        return Err(format!(
+            "{}: already exists; extract never overwrites",
+            dest.display()
+        ));
+    }
+    let mut summary = Summary {
+        files: 0,
+        directories: 0,
+        bytes: 0,
+    };
+    let dir: DirRef = match entry {
+        None => vol.root(),
+        Some(e) if e.is_directory() => e.dir_ref().map_err(|e| e.to_string())?,
+        Some(e) => {
+            if e.class() != ShortClass::File {
+                return Err("not a file or directory".to_string());
+            }
+            if u64::from(e.size()) > max_bytes {
+                return Err(too_big(u64::from(e.size()), max_bytes));
+            }
+            summary.bytes = copy_file(vol, e, dest)?;
+            summary.files = 1;
+            return Ok(summary);
+        }
+    };
+
+    // Preflight: list the tree, sum the sizes, refuse before anything is written.
+    let mut items: Vec<(Vec<String>, bool, Entry)> = Vec::new();
+    let mut stack: Vec<String> = Vec::new();
+    let mut total = 0u64;
+    vol.walk_dir_with_budget(dir, MAX_EXTRACT_ENTRIES, &mut |w| {
+        stack.truncate(w.depth);
+        stack.push(clean_component(&w.entry.name()));
+        if !w.entry.is_directory() {
+            total = total.saturating_add(u64::from(w.entry.size()));
+        }
+        items.push((stack.clone(), w.entry.is_directory(), w.entry.clone()));
+        Ok(())
+    })
+    .map_err(|e| format!("listing the tree: {e}"))?;
+    if total > max_bytes {
+        return Err(too_big(total, max_bytes));
+    }
+
+    fs::create_dir(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
+    summary.directories += 1;
+    for (parts, is_dir, e) in &items {
+        let mut path: PathBuf = dest.to_path_buf();
+        for p in parts {
+            path.push(p);
+        }
+        if *is_dir {
+            fs::create_dir(&path).map_err(|err| {
+                format!(
+                    "{}: {err} (two names may collide after cleaning)",
+                    path.display()
+                )
+            })?;
+            summary.directories += 1;
+        } else {
+            summary.bytes += copy_file(vol, e, &path)?;
+            summary.files += 1;
+        }
+    }
+    Ok(summary)
+}
+
+fn too_big(size: u64, cap: u64) -> String {
+    format!("{size} bytes is over the cap of {cap} bytes; raise it explicitly with --max-bytes")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn components_are_made_safe() {
+        assert_eq!(clean_component("plain name.txt"), "plain name.txt");
+        assert_eq!(
+            clean_component("a/b\\c:d*e?f\"g<h>i|j"),
+            "a_b_c_d_e_f_g_h_i_j"
+        );
+        assert_eq!(clean_component(".."), "_");
+        assert_eq!(clean_component("."), "_");
+        assert_eq!(clean_component(""), "_");
+        assert_eq!(clean_component("trail. . "), "trail");
+        assert_eq!(clean_component("esc\u{1b}[2J\n"), "esc_[2J_");
+        for dev in ["CON", "con", "Nul.txt", "COM1", "lpt9.log", "AUX."] {
+            assert!(clean_component(dev).starts_with('_'), "{dev}");
+        }
+        assert_eq!(clean_component("CONSOLE"), "CONSOLE");
+        for hostile in [
+            "../../etc/passwd",
+            "..\\..\\x",
+            "C:\\Windows",
+            "/abs",
+            "\\\\server\\share",
+        ] {
+            let c = clean_component(hostile);
+            assert!(
+                !c.contains(['/', '\\', ':']) && c != "..",
+                "{hostile} -> {c}"
+            );
+        }
+    }
+}

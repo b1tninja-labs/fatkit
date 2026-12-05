@@ -357,14 +357,29 @@ impl<S: ByteSource> Volume<S> {
         budget: u64,
         f: &mut dyn FnMut(&WalkItem<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
+        self.walk_dir_with_budget(self.root(), budget, f)
+    }
+
+    /// [`Volume::walk_with_budget`] starting at `dir` instead of the root. Depths count from `dir`'s own entries
+    /// (0), and the cycle check and depth cap apply below `dir`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Volume::walk`]; [`Error::Corrupt`] when `dir` is not the root and has no valid first cluster.
+    pub fn walk_dir_with_budget(
+        &self,
+        dir: DirRef,
+        budget: u64,
+        f: &mut dyn FnMut(&WalkItem<'_>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
         let mut path = Vec::new();
-        path.push(if self.geometry().kind == Kind::Fat32 {
-            self.geometry().root_cluster
-        } else {
+        path.push(if dir.is_root && self.geometry().kind != Kind::Fat32 {
             0
+        } else {
+            dir.cluster
         });
         let mut budget = budget;
-        self.walk_dir(self.root(), &mut path, &mut budget, f)
+        self.walk_dir(dir, &mut path, &mut budget, f)
     }
 
     fn walk_dir(

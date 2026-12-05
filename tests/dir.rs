@@ -500,3 +500,50 @@ fn walk_directory_over_the_size_cap_is_refused() {
     assert!(items[..65_536].iter().all(Result::is_ok));
     assert!(matches!(items[65_536], Err(Error::Limit(_))));
 }
+
+#[test]
+fn walk_from_a_subdirectory_counts_depth_from_there_and_still_detects_cycles() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    let sub = img.short(b"SUB        ", 0x10, 3, 0);
+    let inner = img.short(b"INNER      ", 0x10, 4, 0);
+    img.chain(&[3]);
+    img.chain(&[4]);
+    img.chain(&[5]);
+    img.put_root(&[sub, img.short(b"TOP     TXT", 0x20, 0, 0)]);
+    img.put_dir(3, &[inner, img.short(b"A       TXT", 0x20, 0, 0)]);
+    img.put_dir(4, &[img.short(b"B       TXT", 0x20, 0, 0)]);
+    let vol = Volume::open(img.src).unwrap();
+    let start = vol.resolve("sub").unwrap().unwrap().dir_ref().unwrap();
+    let mut seen = Vec::new();
+    vol.walk_dir_with_budget(start, 100, &mut |w| {
+        seen.push((w.depth, w.entry.name()));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        seen,
+        [
+            (0, "INNER".to_string()),
+            (1, "B.TXT".to_string()),
+            (0, "A.TXT".to_string())
+        ]
+    );
+    // the budget applies to the subtree only
+    assert!(matches!(
+        vol.walk_dir_with_budget(start, 2, &mut |_| Ok(())),
+        Err(Error::Limit(_))
+    ));
+    // a subdirectory that points back at the directory the walk started in is a cycle
+    let mut img = Img::new(K::F16, 5000, 1);
+    let a = img.short(b"A          ", 0x10, 3, 0);
+    let back = img.short(b"BACK       ", 0x10, 3, 0);
+    img.chain(&[3]);
+    img.put_root(&[a]);
+    img.put_dir(3, &[back]);
+    let vol = Volume::open(img.src).unwrap();
+    let start = vol.resolve("a").unwrap().unwrap().dir_ref().unwrap();
+    assert!(matches!(
+        vol.walk_dir_with_budget(start, 100, &mut |_| Ok(())),
+        Err(Error::Corrupt("directory cycle"))
+    ));
+}
