@@ -1,5 +1,11 @@
 //! Tests of the `fat.dir.entry` and `fat.dir.name` rows of ROADMAP.md (S20, S21, S22, S30), plus the
 //! still-ignored stubs of `fat.dir.walk`, which another change fills in.
+#![allow(clippy::cast_possible_truncation)]
+
+mod common;
+use common::K;
+use common::img::{Img, lfn_entries};
+use fatkit::volume::Volume;
 
 use fatkit::dirent::{
     ATTR_ARCHIVE, ATTR_DIRECTORY, ATTR_HIDDEN, ATTR_LONG_NAME, ATTR_READ_ONLY, ATTR_SYSTEM,
@@ -236,17 +242,165 @@ fn name_invalid_bytes_do_not_panic() {
 }
 
 #[test]
-#[ignore = "fat.dir.walk: open, not built"]
-fn walk_subdirectory_lookup() {}
+fn walk_subdirectory_lookup() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    let sub = img.short(b"SUB        ", 0x10, 3, 0);
+    let hello = img.short(b"HELLO   TXT", 0x20, 5, 11);
+    let long_short = b"ALONGF~1TXT";
+    let mut sub_entries = img.dot_entries(3, 0).to_vec();
+    sub_entries.push(hello);
+    sub_entries.extend(lfn_entries("A Long File Name.txt", long_short));
+    sub_entries.push(img.short(long_short, 0x20, 6, 12));
+    img.chain(&[3]);
+    img.chain(&[5]);
+    img.chain(&[6]);
+    img.put_root(&[sub]);
+    img.put_dir(3, &sub_entries);
+    let vol = Volume::open(img.src).unwrap();
+    // case-insensitive, either separator (S29, policy D-F5)
+    let e = vol.resolve("sub/hello.txt").unwrap().unwrap();
+    assert_eq!(
+        (e.name().as_str(), e.size(), e.first_cluster),
+        ("HELLO.TXT", 11, 5)
+    );
+    let e = vol.resolve(r"SUB\a LONG file NAME.TXT").unwrap().unwrap();
+    assert_eq!(e.name(), "A Long File Name.txt");
+    // the short name of a long-named file still finds it
+    assert!(vol.resolve("/sub/alongf~1.txt").unwrap().is_some());
+    assert!(vol.resolve("sub/missing").unwrap().is_none());
+    assert!(vol.resolve("nosuch/hello.txt").unwrap().is_none());
+    // `.` and `..` are not entries of a listing (S22), and `..` in a path is refused
+    let names: Vec<String> = vol
+        .read_dir(vol.resolve("sub").unwrap().unwrap().dir_ref().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().name())
+        .collect();
+    assert_eq!(names, ["HELLO.TXT", "A Long File Name.txt"]);
+    assert!(matches!(vol.resolve("sub/../sub"), Err(Error::Invalid(_))));
+    // a file is not a directory
+    assert!(matches!(
+        vol.resolve("sub/hello.txt/x"),
+        Err(Error::Invalid(_))
+    ));
+    // walk visits everything once, with depths
+    let mut seen = Vec::new();
+    vol.walk(&mut |w| {
+        seen.push((w.depth, w.entry.name()));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(
+        seen,
+        [
+            (0, "SUB".to_string()),
+            (1, "HELLO.TXT".to_string()),
+            (1, "A Long File Name.txt".to_string())
+        ]
+    );
+}
 
 #[test]
-#[ignore = "fat.dir.walk: open, not built"]
-fn walk_directory_cycle_refused() {}
+fn walk_directory_cycle_refused() {
+    // a directory that contains itself
+    let mut img = Img::new(K::F16, 5000, 1);
+    let looped = img.short(b"LOOP       ", 0x10, 3, 0);
+    img.chain(&[3]);
+    img.put_root(&[looped]);
+    let mut d = img.dot_entries(3, 0).to_vec();
+    d.push(looped);
+    img.put_dir(3, &d);
+    let vol = Volume::open(img.src).unwrap();
+    assert!(matches!(
+        vol.walk(&mut |_| Ok(())),
+        Err(Error::Corrupt("directory cycle"))
+    ));
+    // a directory that contains its parent: 3 -> 4 -> 3
+    let mut img = Img::new(K::F16, 5000, 1);
+    let a = img.short(b"A          ", 0x10, 3, 0);
+    let b = img.short(b"B          ", 0x10, 4, 0);
+    img.chain(&[3]);
+    img.chain(&[4]);
+    img.put_root(&[a]);
+    img.put_dir(3, &[b]);
+    img.put_dir(4, &[a]);
+    let vol = Volume::open(img.src).unwrap();
+    assert!(matches!(
+        vol.walk(&mut |_| Ok(())),
+        Err(Error::Corrupt("directory cycle"))
+    ));
+    // a subdirectory entry with no first cluster is corrupt, not a root alias (S22)
+    let mut img = Img::new(K::F16, 5000, 1);
+    let z = img.short(b"ZERO       ", 0x10, 0, 0);
+    img.put_root(&[z]);
+    let vol = Volume::open(img.src).unwrap();
+    assert!(matches!(vol.walk(&mut |_| Ok(())), Err(Error::Corrupt(_))));
+}
 
 #[test]
-#[ignore = "fat.dir.walk: open, not built"]
-fn walk_depth_cap_enforced() {}
+fn walk_depth_cap_enforced() {
+    // `levels` nested directories, directory i at cluster 3 + i
+    let build = |levels: u32| {
+        let mut img = Img::new(K::F16, 5000, 1);
+        for i in 0..levels {
+            img.chain(&[3 + i]);
+            let child = img.short(b"D          ", 0x10, 4 + i, 0);
+            if i + 1 < levels {
+                img.put_dir(3 + i, &[child]);
+            }
+        }
+        let first = img.short(b"D          ", 0x10, 3, 0);
+        img.put_root(&[first]);
+        Volume::open(img.src).unwrap()
+    };
+    let ok = build(fatkit::dir::MAX_DEPTH as u32);
+    assert!(ok.walk(&mut |_| Ok(())).is_ok());
+    let deep = build(fatkit::dir::MAX_DEPTH as u32 + 1);
+    assert!(matches!(deep.walk(&mut |_| Ok(())), Err(Error::Limit(_))));
+    // a path of more components than the cap is refused before any lookup
+    let path = "d/".repeat(fatkit::dir::MAX_DEPTH + 1);
+    assert!(matches!(ok.resolve(&path), Err(Error::Limit(_))));
+    let long = "x".repeat(fatkit::dir::MAX_PATH_BYTES + 1);
+    assert!(matches!(ok.resolve(&long), Err(Error::Limit(_))));
+}
 
 #[test]
-#[ignore = "fat.dir.walk: open, not built"]
-fn walk_entry_count_cap_enforced() {}
+fn walk_entry_count_cap_enforced() {
+    // Six levels of 16 directories each, every one pointing at the next level's cluster: no cycle,
+    // but 16^k entries below. The walk must stop at its budget, not run to the end.
+    let mut img = Img::new(K::F16, 5000, 1);
+    let entries_to = |img: &Img, c: u32| -> Vec<[u8; 32]> {
+        (0..16)
+            .map(|_| img.short(b"D          ", 0x10, c, 0))
+            .collect()
+    };
+    let root = entries_to(&img, 3);
+    img.put_root(&root);
+    for level in 0..6u32 {
+        img.chain(&[3 + level]);
+        let next = entries_to(&img, 4 + level);
+        img.put_dir(3 + level, &next);
+    }
+    img.chain(&[9]);
+    let vol = Volume::open(img.src).unwrap();
+    let mut visited = 0u64;
+    let r = vol.walk_with_budget(1000, &mut |_| {
+        visited += 1;
+        Ok(())
+    });
+    assert!(matches!(r, Err(Error::Limit(_))));
+    assert_eq!(visited, 1000);
+    // with a budget that covers the tree, the same walk finishes (a one-level tree)
+    let mut small = Img::new(K::F16, 5000, 1);
+    let root: Vec<[u8; 32]> = (0..16)
+        .map(|_| small.short(b"F          ", 0x20, 0, 0))
+        .collect();
+    small.put_root(&root);
+    let vol = Volume::open(small.src).unwrap();
+    assert!(vol.walk_with_budget(16, &mut |_| Ok(())).is_ok());
+    assert!(matches!(
+        vol.walk_with_budget(15, &mut |_| Ok(())),
+        Err(Error::Limit(_))
+    ));
+    assert_eq!(fatkit::dir::MAX_WALK_ENTRIES, 1 << 22);
+    assert_eq!(fatkit::dir::MAX_DIR_BYTES, 65_536 * 32); // S31
+}

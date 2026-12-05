@@ -40,11 +40,11 @@ impl ByteSource for Sparse {
         }
         buf.fill(0);
         let mut overlay = |start: u64, bytes: &[u8]| {
-            for (i, b) in bytes.iter().enumerate() {
-                let pos = start + i as u64;
-                if pos >= offset && pos < end {
-                    buf[(pos - offset) as usize] = *b;
-                }
+            let lo = start.max(offset);
+            let hi = (start + bytes.len() as u64).min(end);
+            if lo < hi {
+                buf[(lo - offset) as usize..(hi - offset) as usize]
+                    .copy_from_slice(&bytes[(lo - start) as usize..(hi - start) as usize]);
             }
         };
         overlay(0, &self.head);
@@ -190,3 +190,5 @@ impl Fields {
         Sparse::new(self.total_sectors() * u64::from(self.bps), self.sector())
     }
 }
+
+pub mod img;
