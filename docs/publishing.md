@@ -23,7 +23,7 @@ Both manifests carry an `include` allow-list (so nothing new ships by accident),
 fatkit` was run locally on a clean tree (it uploads nothing; `cargo publish --dry-run` refuses a `publish = false` crate,
 so it is not the check) and the packaged crate **verifies** (it builds from its own tarball).
 
-- **`fatkit` ships (52 files):** `src/`, `tests/` (including the env-gated tests, which skip without their environment
+- **`fatkit` ships (55 files):** `src/`, `tests/` (including the env-gated tests, which skip without their environment
   variables), `docs/layout.md`, `msrv.md`, `sources.md`, `publishing.md`, `tools/make_fixtures.ps1` and
   `tools/populate.py` (the generator of the test volumes, not its output), `README.md` (the crate documentation),
   `CHANGELOG.md`, `ROADMAP.md`, `PLAN.md`, `CONTRIBUTING.md`, `LICENSE`, the lint and toolchain files, `Cargo.toml`,
@@ -44,7 +44,7 @@ so it is not the check) and the packaged crate **verifies** (it builds from its 
 
 `fatkit-cli` depends on `fatkit = { version = "0.1.0", path = ".." }`: the version is in place beside the path, as
 publishing needs. `cargo package -p fatkit-cli` resolves that dependency from crates.io, where `fatkit` does not exist
-until the library is published, so it fails to verify; only its file list can be checked now, and it is clean. After
+until the library is published, so it fails to verify (the exact error, 2026-12-05: `no matching package named \`fatkit\` found, location searched: crates.io index`); only its file list can be checked now, and it is clean. After
 the library's first publish, `cargo package -p fatkit-cli` is the check.
 
 ## What must change before the first real publish (not changed yet)
