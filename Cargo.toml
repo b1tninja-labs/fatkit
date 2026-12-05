@@ -17,7 +17,6 @@ include = [
     "tools/make_fixtures.ps1", "tools/populate.py",
     "clippy.toml", "rustfmt.toml", "rust-toolchain.toml",
 ]
-publish = false # remove once the name is confirmed free: python names.py --crates fatkit
 
 [workspace]
 members = [".", "fatkit-cli"]
