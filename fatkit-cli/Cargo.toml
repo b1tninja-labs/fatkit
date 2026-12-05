@@ -11,8 +11,6 @@ keywords = ["fat", "fat32", "filesystem", "cli", "forensics"]
 categories = ["command-line-utilities", "filesystem"]
 # An allow-list, so nothing new ships by accident.
 include = ["src/**", "tests/**", "README.md"]
-# It exists so the fatkit crate itself keeps no I/O. Not published until the owner decides (see docs/publishing.md).
-publish = false
 
 [dependencies]
 fatkit = { version = "0.1.0", path = ".." }
