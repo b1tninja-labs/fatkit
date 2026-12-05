@@ -1,15 +1,23 @@
 # fatkit sources: the specification spine
 
-Written 2026-12-04 (M0). **Read** means the text was read from the corpus for this project; **not found** means a name
-and full-text search of the corpus found nothing; **unverified** means the fact is believed but no text in the corpus
-supports it. Nothing here quotes a specification, and no layout, offset, constant or formula is stated from memory.
+Written 2026-12-04 (M0), revised the same day after the FAT specification was fetched. **Read** means the text was read
+for this project; **not found** means a search found nothing; **unverified** means believed but no read text supports it.
+Nothing here quotes the specification beyond a field name or a number, and every number below was read, not recalled.
 
-**The headline: the FAT specification text is not in the corpus.** Microsoft's FAT specification (the document the task and `PLAN.md` call the FAT specification; the title and the file name `fatgen103` are from recollection and are themselves unverified), ECMA-107 and ISO/IEC 9293, and the UEFI
-specification chapter on the FAT file system are all **not found**. Every layout fact the roadmap needs (BPB and FAT32
-field offsets, the cluster-count thresholds, the FSInfo signatures and offsets, end-of-chain values, directory-entry
-layout, the long-name entry layout and checksum, the date and time bit packing) is therefore **unverified** and no
-`fat.*` row below M0 may be built until the text is supplied and read. The one thing the corpus does give is a handful
-of facts about how Windows treats FAT (below, F1 to F8).
+**The headline.** The FAT specification is **not in the reference corpus** (`D:
+eference`, `openspecs`, `primarysource`
+MCP), but on 2026-12-04 a subagent downloaded it from Microsoft's own site and extracted it to text, and this session
+read the extract in full: *Microsoft Extensible Firmware Initiative FAT32 File System Specification, "FAT: General
+Overview of On-Disk Format"*, Version 1.03, December 6, 2000 (`fatgen103.doc`, 222,720 bytes, sha256
+`b17d66c796d9cd3070adf4ccbc00add5a8b6b6f5491fe8ea949df778fce60172`, from
+`download.microsoft.com/download/1/6/1/161ba512-40e2-4cc9-843a-923143f3456c/fatgen103.doc`). The extract is
+`D:	emp\claudeinalatgen103.txt` (antiword, 1,117 lines; **temporary location, outside the repository, to be moved by
+the owner**); it is not copied into this repository. So the layout facts below are **read from the primary source, from
+a copy that is not in the corpus**: cite them as "fatgen103, <heading>", and do not treat "in the corpus" as true until
+D-F1 is resolved. The `.doc` has no section numbers; headings are the anchor.
+
+Two limits of the extract: figures show as `[pic]` (the long-name example figure and the FAT-entry diagrams are lost),
+and some non-ASCII characters became `?`. Every table of fields survived as a pipe table with offset and size.
 
 ## How the corpus was reached
 
@@ -25,20 +33,26 @@ of facts about how Windows treats FAT (below, F1 to F8).
 - `D:\reference` file-name search for `fat`, `fatgen`, `ecma-107`, `9293`, `vfat`, `msdos`, `uefi`: no match (the
   `rfc9293` hits are TCP). The RFC corpus (`rfc_search`) has no FAT file-system document; RFC 4765 only lists `fat16`
   as a value in an attribute registry.
-- Not tried (no network access was used): downloading `fatgen103` from Microsoft, or ECMA-107 from ecma-international.org.
-  Both are the supplies the owner would need to make; see D-F1 in `ROADMAP.md`.
+- After this search a subagent downloaded `fatgen103`, ECMA-107 and UEFI chapter 13 from the publishers' own sites; see Documents.
 
 ## Documents
 
 | Document | Used for | State |
 |---|---|---|
-| Microsoft's FAT specification (title and file name unverified; commonly cited as `fatgen103`) | BPB, FAT32 extended fields, cluster-count decision, FSInfo, FAT entries and end-of-chain, directory entries, long names and checksum, date and time packing: every `fat.bpb.*`, `fat.kind`, `fat.fsinfo`, `fat.fat.*`, `fat.chain.*`, `fat.dir.*`, `fat.lfn.*`, `fat.time` row | **Not found** in the corpus. Unverified |
-| ECMA-107 (named by the task as a possible FAT12 baseline; its title and scope are from the task, not read) | the older FAT12 baseline | **Not found** |
-| ISO/IEC 9293 (named by the task, not read) | the same | **Not found** (`iso_docs` lists no 9293) |
-| UEFI specification, file-system chapter | which FAT variants a firmware must read, the system-partition convention | **Not found**. Not this crate's in any case: EFI paths belong to `efikit` |
-| [MS-FSCC] File System Control Codes | what Windows says about FAT, F1 to F8 below | **Read** (the sections listed under F) |
-| [MS-FSA] File System Algorithms | existence of `FSCTL_QUERY_FAT_BPB` only | hit seen in a full-text search, section not read; the layout is [MS-FSCC] 2.3.53 |
+| Microsoft, *FAT: General Overview of On-Disk Format*, v1.03, 2000-12-06 (`fatgen103`) | every `fat.*` row | **Read in full** from a text extract of the publisher's download (above). **Not in the corpus**; not imported (no collection fits: D-F1). Facts S1 to S34 below |
+| ECMA-107, 2nd edition, June 1995, *Volume and file structure of disk cartridges for information interchange* | the FAT12-style baseline, an independent source for 12-bit packing and the date and time words | **Imported** into the corpus (`D:\reference\ecma\107-2.pdf` and `.json`, 171 sections; `primarysource` commit `4c7b114`; refs `ecma:107@2§10.2.3`). The installed `primarysource` predates the pin: run it with `PYTHONPATH=D:\code\primarysource`. **Not read by this session**; the importing subagent reported its scope as 12-bit and 16-bit FAT only, with the 10.2.4 formula garbled, and that report is unverified here |
+| ISO/IEC 9293 | the ISO form of ECMA-107 | **Paywalled, not fetched**; the ECMA page lists it as a classification, not as identical text |
+| UEFI Specification 2.11, chapter 13 (`uefi.org/specs/UEFI/2.11/13_Protocols_Media_Access.html`), section "File System Format" | which FAT variants firmware must read | Downloaded (557,906 bytes), extract `D:\temp\claude\final\uefi_ch13.txt`; **not read by this session**. The subagent reports that it points to the FAT specification for the layout and adds no offsets. Not this crate's in any case: EFI paths belong to `efikit` |
+| [MS-FSCC] File System Control Codes | what Windows says about FAT, F1 to F8 | **Read** (sections under F) |
+| [MS-FSA] | existence of `FSCTL_QUERY_FAT_BPB` only | a search hit; layout is [MS-FSCC] 2.3.53 |
 | [MS-CFB] | none | a false hit; its FAT is not this one |
+
+**Licence note for the owner (not legal advice).** The `fatgen103` agreement (its preamble, sections 1(a) and 1(e))
+grants a licence to reproduce the specification for creating portions of products that comply with it in unmodified
+form, and 1(e) limits that to uses tied to firmware and the boot process (UEFI). Whether a general-purpose read-only
+FAT reader fits that scope is a question for the owner; this repository contains no specification text, only field
+names, numbers and our own wording. The covenant and licence are stated for the specification "unmodified", and this
+crate does not write or extend FAT.
 
 ## Facts read (F)
 
@@ -55,25 +69,58 @@ of facts about how Windows treats FAT (below, F1 to F8).
 
 None of F1 to F8 gives a byte offset, a bit position or a numeric threshold; they bound the work, they do not unblock it.
 
-## What is unverified and who can unblock it
+## Facts read from `fatgen103` (S)
 
-Every item is **unverified** (no text read). The row that needs it is named so the reader can see what the missing
-document blocks.
+All **read** (extract lines are in `D:\temp\claude\final\fatgen103.txt`, given as `L`). All multi-byte fields are
+little-endian (S1). "Section" is the nearest heading in the document.
 
-| Needed fact | Row | State |
+| # | Fact | Section (L) |
 |---|---|---|
-| Offsets, sizes and meaning of the common BPB fields (bytes per sector, sectors per cluster, reserved sectors, FAT count, root entry count, 16-bit and 32-bit sector counts, media byte, FAT size, signature word) | `fat.bpb.common` | unverified |
-| FAT32 extended BPB (32-bit FAT size, flags, version, root cluster, FSInfo sector, backup boot sector, extended boot signature, serial, label, type string) | `fat.bpb.fat32` | unverified |
-| The rule that decides FAT12, FAT16 or FAT32: which quantity, which thresholds, whether the type string is authoritative | `fat.kind` | unverified. The type string must **not** be trusted until the text says what it is |
-| FSInfo sector: signatures, offsets of the free-cluster count and next-free hint, the "unknown" value | `fat.fsinfo` | unverified |
-| FAT entry widths, FAT12 packing across a byte, which entry values mean free, reserved, bad, end of chain, and which bits of a 32-bit entry are significant | `fat.fat.entry`, `fat.chain.eoc` | unverified |
-| Where the root directory is on each type (fixed region vs cluster chain) and how cluster numbering starts | `fat.root` | unverified |
-| Directory entry layout (name, attributes, create/access/write times, cluster halves, size), the deleted and end markers, the escaped first byte, the volume-label and long-name attribute values, `.` and `..` | `fat.dir.*` | unverified |
-| Long-name entry layout (ordinal and the last-entry flag, where the 13 UCS-2 units sit, checksum byte, first-cluster word), ordering, and the checksum algorithm over the 11-byte short name | `fat.lfn.*` | unverified |
-| Date and time packing (day, month and the year base; 2-second time units; the optional tenths byte; whether access date carries no time) | `fat.time` | unverified |
-| Whether a name or entry rule differs for the code-page (OEM) encoding of a short name | `fat.dir.name` | unverified; the code page is the caller's, not this crate's |
+| S1 | All on-disk FAT structures are little-endian. All types in the document's code are unsigned. A volume has four regions in order: reserved, FAT, root directory (absent on FAT32), file and directory data | General Comments (L114-140) |
+| S2 | Sector 0 holds the BPB. Fields: `BS_jmpBoot` 0/3 (forms `EB ?? 90` or `E9 ?? ??`), `BS_OEMName` 3/8, `BPB_BytsPerSec` 11/2, `BPB_SecPerClus` 13/1, `BPB_RsvdSecCnt` 14/2, `BPB_NumFATs` 16/1, `BPB_RootEntCnt` 17/2, `BPB_TotSec16` 19/2, `BPB_Media` 21/1, `BPB_FATSz16` 22/2, `BPB_SecPerTrk` 24/2, `BPB_NumHeads` 26/2, `BPB_HiddSec` 28/4, `BPB_TotSec32` 32/4 (offset/size in bytes). The FAT32 BPB matches the FAT12/16 BPB up to and including `BPB_TotSec32`; they differ from offset 36 | Boot Sector and BPB (L160-255) |
+| S3 | `BPB_BytsPerSec` may take only 512, 1024, 2048 or 4096. `BPB_SecPerClus` is a power of two, 1 to 128, and a value giving more than 32 KiB per cluster "should never be used" (some systems allow 64 KiB). `BPB_RsvdSecCnt` must not be 0 (FAT12/16 should be 1, FAT32 typically 32). `BPB_NumFATs` should be 2; any value 1 or more is valid. `BPB_Media` legal values 0xF0, 0xF8 to 0xFF, and the same value goes in the low byte of FAT[0] | same (L180-236) |
+| S4 | `BPB_RootEntCnt`: FAT12/16, count of 32-byte root entries, which times 32 should be a multiple of `BPB_BytsPerSec`; FAT32, must be 0. `BPB_TotSec16`: 0 allowed if `BPB_TotSec32` is non-zero; on FAT32 must be 0; `BPB_TotSec32` on FAT32 must be non-zero; on FAT12/16 it is used when the count is at least 0x10000. `BPB_FATSz16` is 0 on FAT32 and `BPB_FATSz32` holds the size | same (L220-255) |
+| S5 | FAT12/16 tail from offset 36: `BS_DrvNum` 36/1, `BS_Reserved1` 37/1, `BS_BootSig` 38/1 (0x29: the next three fields exist), `BS_VolID` 39/4, `BS_VolLab` 43/11, `BS_FilSysType` 54/8 (the strings "FAT12   ", "FAT16   " or "FAT     "). **`BS_FilSysType` is informational only and is not how the FAT type is determined** | same (L259-288) |
+| S6 | FAT32 tail from offset 36: `BPB_FATSz32` 36/4, `BPB_ExtFlags` 40/2, `BPB_FSVer` 42/2, `BPB_RootClus` 44/4, `BPB_FSInfo` 48/2, `BPB_BkBootSec` 50/2, `BPB_Reserved` 52/12, `BS_DrvNum` 64/1, `BS_Reserved1` 65/1, `BS_BootSig` 66/1, `BS_VolID` 67/4, `BS_VolLab` 71/11, `BS_FilSysType` 82/8 ("FAT32   ", informational) | same (L292-356) |
+| S7 | `BPB_ExtFlags`: bits 0-3 zero-based number of the active FAT, valid only if mirroring is disabled; bit 7 clear means the FAT is mirrored into all FATs, set means only the FAT in bits 0-3 is active; other bits reserved. `BPB_FSVer` is 0:0 (high byte major, low minor); a driver must not mount a volume whose version it does not know. `BPB_RootClus` is usually 2, "not required to be 2". `BPB_FSInfo` is usually 1. `BPB_BkBootSec`, if non-zero, is the sector of a boot-record copy, usually 6 | same (L298-335) |
+| S8 | `sector[510] == 0x55` and `sector[511] == 0xAA` in sector 0 whatever the sector size | same (L358-360) |
+| S9 | If the used total-sector field is at most the disk size, nothing is wrong; if `BPB_TotSec16/32` is **larger** than the disk size the volume is "seriously damaged or malformed" because it extends past the media | same (L362-364) |
+| S10 | `RootDirSectors = ((BPB_RootEntCnt * 32) + (BPB_BytsPerSec - 1)) / BPB_BytsPerSec`; `FATSz` is `BPB_FATSz16` if non-zero else `BPB_FATSz32`; `FirstDataSector = BPB_RsvdSecCnt + BPB_NumFATs * FATSz + RootDirSectors`; `FirstSectorofCluster(N) = (N - 2) * BPB_SecPerClus + FirstDataSector`. The first data cluster is cluster 2. (The text writes the field `BPB_ResvdSecCnt` in the formulas and `BPB_RsvdSecCnt` in the table; they are the same field) | FAT Data Structure (L371-390) |
+| S11 | **FAT type is determined by the count of clusters and nothing else.** `TotSec` is `BPB_TotSec16` if non-zero else `BPB_TotSec32`; `DataSec = TotSec - (BPB_RsvdSecCnt + BPB_NumFATs * FATSz + RootDirSectors)`; `CountofClusters = DataSec / BPB_SecPerClus` (rounds down). `< 4085` is FAT12, `< 65525` is FAT16, otherwise FAT32. The maximum valid cluster number is `CountofClusters + 1` | FAT Type Determination (L397-443) |
+| S12 | FAT16 and FAT32 entry offset: `FATOffset = N * 2` or `N * 4`; `ThisFATSecNum = BPB_RsvdSecCnt + FATOffset / BPB_BytsPerSec`; entry offset is the remainder; the second FAT is `FATSz` sectors later. A FAT16 entry is the 16-bit word; **a FAT32 entry is the 32-bit word masked with 0x0FFFFFFF** (the high 4 bits are reserved, preserved on write, and ignored on read, so 0x10000000, 0xF0000000 and 0 are all "free") | same (L445-483) |
+| S13 | FAT12 entry: `FATOffset = N + N / 2` (integer); read the 16-bit word at that offset; even N takes the low 12 bits (`& 0x0FFF`), odd N takes the high 12 bits (`>> 4`). A FAT12 entry can span a sector boundary (offset equal to `BPB_BytsPerSec - 1`); FAT16/32 entries cannot | same (L487-532) |
+| S14 | End of chain (EOC): FAT12 `>= 0x0FF8`, FAT16 `>= 0xFFF8`, FAT32 `>= 0x0FFFFFF8`. Microsoft writes 0x0FFF, 0xFFFF, 0x0FFFFFFF; other utilities write other values. The cluster holding the EOC mark is the file's last cluster. Bad-cluster value: 0x0FF7, 0xFFF7, 0x0FFFFFF7; a bad cluster must not be on the free list, and no FAT32 volume should have 0x0FFFFFF7 as an allocatable cluster number. Free is 0. A zero-length file has first cluster 0 | same (L534-556) |
+| S15 | FAT[0] holds `BPB_Media` in its low byte and all other bits set (0x0FF8, 0xFFF8, 0x0FFFFFF8 for 0xF8). FAT[1] is set to the EOC mark; on FAT16/32 its top two bits may be dirty-volume flags: FAT16 `ClnShutBitMask 0x8000`, `HrdErrBitMask 0x4000`; FAT32 `0x08000000`, `0x04000000`. Clean-shutdown bit 1 means clean; hard-error bit 1 means no I/O error was seen | same (L558-571) |
+| S16 | The FAT may be longer than it needs to be. It stops at the entry for cluster `CountofClusters + 1`; bytes after that in the last FAT sector, and whole extra FAT sectors, must not be assumed to mean anything. The last FAT sector is computed from `CountofClusters + 1`, never from `BPB_FATSz16/32` | same (L573-575) |
+| S17 | FSInfo sector (number from `BPB_FSInfo`): `FSI_LeadSig` 0/4 = 0x41615252, `FSI_Reserved1` 4/480, `FSI_StrucSig` 484/4 = 0x61417272, `FSI_Free_Count` 488/4, `FSI_Nxt_Free` 492/4, `FSI_Reserved2` 496/12, `FSI_TrailSig` 508/4 = 0xAA550000. A free count of 0xFFFFFFFF means unknown; any other value "is not necessarily correct" and should be range-checked to at most the cluster count. A next-free of 0xFFFFFFFF means no hint; any other value should be checked to be a valid cluster number | FAT32 FSInfo (L665-696) |
+| S18 | FAT16 FAT size is limited to 128 KiB worth of sectors and FAT12 to 6 KiB (as the text states them); the FAT32 boot record is three sectors and a copy of all three, plus the FSInfo copy, sits at `BPB_BkBootSec` | same (L665, L702) |
+| S19 | FAT12/16 root directory: fixed location right after the last FAT, size `RootDirSectors`; first sector `BPB_RsvdSecCnt + BPB_NumFATs * BPB_FATSz16`. FAT32 root: a cluster chain from `BPB_RootClus`. On every FAT type the root has no timestamps, no name, and **no `.` or `..` entries**; it is the only directory that may hold a volume-label entry | FAT Directory Structure (L711-715) |
+| S20 | 32-byte directory entry: `DIR_Name` 0/11, `DIR_Attr` 11/1, `DIR_NTRes` 12/1, `DIR_CrtTimeTenth` 13/1 (0 to 199), `DIR_CrtTime` 14/2, `DIR_CrtDate` 16/2, `DIR_LstAccDate` 18/2 (a date only), `DIR_FstClusHI` 20/2 (always 0 on FAT12/16), `DIR_WrtTime` 22/2, `DIR_WrtDate` 24/2, `DIR_FstClusLO` 26/2, `DIR_FileSize` 28/4. Attributes: READ_ONLY 0x01, HIDDEN 0x02, SYSTEM 0x04, VOLUME_ID 0x08, DIRECTORY 0x10, ARCHIVE 0x20; `ATTR_LONG_NAME` is the OR of the first four; the top two bits are reserved. The text names the creation-tenths field `DIR_CrtTimeTenth` in the table and `DIR_CrtTimeMil` in one later sentence | same (L717-752, L818) |
+| S21 | `DIR_Name[0]`: 0xE5 means the entry is free; 0x00 means free and **no allocated entries follow** (all later first bytes are 0 too); 0x05 means the real first character is 0xE5 (a Kanji lead byte). The name is 8 + 3 bytes, space (0x20) padded, with an implied dot; `DIR_Name[0]` may not be 0x20; lower case is not allowed. Illegal in any byte: values below 0x20 (except the 0x05 case) and 0x22, 0x2A, 0x2B, 0x2C, 0x2E, 0x2F, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x5B, 0x5C, 0x5D, 0x7C | DIR_Name[0] (L755-773) |
+| S22 | A directory has `DIR_FileSize` 0 and is sized by following its chain. A non-root directory begins with a `.` entry (name `.` and 10 spaces; first cluster = this directory) and a `..` entry (`..` and 9 spaces; first cluster = the parent, **0 if the parent is the root, even on FAT32**) | FAT Directory Structure (L799-813) |
+| S23 | Date word: bits 0-4 day (1 to 31), 5-8 month (1 to 12), 9-15 years since 1980 (0 to 127, so 1980 to 2107). Time word: bits 0-4 two-second count (0 to 29), 5-10 minutes (0 to 59), 11-15 hours (0 to 23); granularity 2 s. Only the write time and date are mandatory; unsupported ones are set to 0 on create and ignored | Date and Time Formats (L816-832) |
+| S24 | Long directory entry (32 bytes): `LDIR_Ord` 0/1, `LDIR_Name1` 1/10 (characters 1 to 5), `LDIR_Attr` 11/1 (must be `ATTR_LONG_NAME`), `LDIR_Type` 12/1 (0 for a long-name part; non-zero values reserved), `LDIR_Chksum` 13/1, `LDIR_Name2` 14/12 (characters 6 to 11), `LDIR_FstClusLO` 26/2 (must be 0), `LDIR_Name3` 28/4 (characters 12 to 13). So 13 UTF-16 code units per entry. `ATTR_LONG_NAME_MASK` is the OR of READ_ONLY, HIDDEN, SYSTEM, VOLUME_ID, DIRECTORY and ARCHIVE | FAT Long Directory Entries (L843-882) |
+| S25 | A set of long entries immediately precedes, and is contiguous with, its short entry. `LDIR_Ord` of the first member is 1, the last member is `n OR 0x40` (`LAST_LONG_ENTRY`); the ordinals must run 1 to `n OR 0x40`, otherwise the entries are "damaged" and treated as orphans. The set must begin (in file order) with the entry having the 0x40 mask. `LDIR_Ord` is never 0xE5 or 0x00 | Organization and Association (L889-900) |
+| S26 | Every long entry carries an 8-bit checksum of the 11-byte short name (an 8-bit rotate right and add over the 11 bytes: `Sum = ((Sum & 1) ? 0x80 : 0) + (Sum >> 1) + byte`, starting from 0). If any entry's checksum disagrees with the short entry's computed one, the long entries are orphans | same (L902-927) |
+| S27 | A name that does not fill its last entry is NUL terminated and padded with 0xFFFF; a name that exactly fills n entries (a multiple of 13) has neither | Storage of a Long-Name (L935) |
+| S28 | Long names: up to 255 characters, not counting the NUL; total path up to 260 characters including the NUL; stored as UTF-16 code units ("UNICODE ... 16-bit characters"); case preserved; leading and trailing spaces ignored, trailing periods ignored; the characters `+ , ; = [ ]` are allowed in long but not short names. Short names are in the OEM code page of the system that wrote them, possibly double-byte; short path limit 80 including the NUL | Name Limits and Character Sets (L951-973) |
+| S29 | Names in a directory are unique across short and long names, searches are case-insensitive (including accented characters), and a character that cannot be mapped is returned as `_` without changing the disk | Name Matching (L978-984) |
+| S30 | Checks the text prescribes: an entry is an active long-name part when `(attr & ATTR_LONG_NAME_MASK) == ATTR_LONG_NAME` and the first byte is not 0xE5; otherwise a short entry is a file when `attr & (DIRECTORY | VOLUME_ID) == 0`, a directory when it equals DIRECTORY, a volume label when it equals VOLUME_ID, and **invalid** when both bits are set. Reserved fields must not be treated as errors if non-zero, and must be ignored. A non-zero `LDIR_Type` is not an error. The checksum validates the long entry; the "first cluster" field is currently zero | Validating The Contents of a Directory (L1075-1099) |
+| S31 | A file is at most 0xFFFFFFFF bytes; on FAT32 no cluster chain may be built that is 0x100000000 bytes or longer. **A directory may not exceed 65,536 * 32 = 2,097,152 bytes** (so at most 65,536 entries) | Other Notes (L1106-1113) |
+| S32 | A down-level system may rename only the short name, leaving the long name attached; the checksum is how that is detected. A down-level system may report a long entry as the volume label | Effect on Down Level (L1056-1064) |
+| S33 | The text tells formatters what to write (tables of sectors per cluster by disk size; `BPB_FATSz` arithmetic; the 512 MB FAT16/FAT32 default cutover; short-name generation with `~n`). **None of that is reading behaviour** and none of it is built here (read-only) | FAT Volume Initialization (L578-660), Naming Conventions (L989-1050) |
+| S34 | The text does not say: what a reader does with a free, bad or out-of-range entry in the middle of a chain, how to detect a cycle, what to do when `DIR_FileSize` and the chain disagree, how a FAT12/16 volume with a non-zero `DIR_FstClusHI` is read, or any bound on directory depth. Those are this crate's policy (`ROADMAP.md` "Hostile-input caps", D-F4) | none |
 
-**Ask for the owner (D-F1 in `ROADMAP.md`):** supply `fatgen103` (the Microsoft FAT specification) into
-`D:\reference` and, if the FAT12 floppy baseline matters, ECMA-107 or ISO/IEC 9293. Third-party implementations may be
-read to find a bug in our reading of the specification (as in `vhdkit` invariant 6), never copied, and never as the
-source of a layout in the first place.
+None of F1 to F8 or S1 to S34 comes from memory. Where the text and a common belief differ, the text wins: the type string
+(S5, S11) and a size field are not authorities.
+
+## Still unverified or not read
+
+| Item | State |
+|---|---|
+| The long-name example figure and the FAT-entry diagrams | lost in extraction (`[pic]`); the tables carry every offset, so nothing in `ROADMAP.md` depends on them |
+| Exact page and section numbers of `fatgen103` | the `.doc` has none; the page numbers in its contents list are not in the extract. Cite by heading |
+| ECMA-107 content | imported, not read here (the claims in the Documents table about it are the importing agent's) |
+| UEFI chapter 13 content | downloaded, not read here |
+| A real FAT12, FAT16 and FAT32 image | none in the repository; hand-built images from S1 to S31 are the only vectors, so the tests prove the code agrees with this reading, not with real volumes. Only the owner can supply one |
+| Whether Windows or other drivers accept volumes the text calls invalid (a cluster size over 32 KiB, `BPB_NumFATs` of 1, a non-512 sector size) | the text says some systems do; the reader's policy is D-F5 |

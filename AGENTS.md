@@ -5,8 +5,10 @@ hostile-input caps and the open owner decisions, `docs/sources.md` what was read
 layout and owner decisions are in `../diskkit/PLAN.md`. This crate is a read-only, sans-I/O reader for one FAT12/16/32
 volume; it is modelled on `../vhdkit`. It is not registered in `PORTFOLIO.md` or `projecthub`; the coordinator does that.
 
-**State on 2026-12-04 (M0): there is no parser code and nothing is `[ok]`.** The FAT specification is not in the corpus,
-so every layout fact is unverified (`docs/sources.md`).
+**State on 2026-12-04: there is no parser code.** The FAT specification (`fatgen103` v1.03) is not in the reference
+corpus but was fetched from Microsoft and read in full; `docs/sources.md` records its facts as S1 to S34 and `ROADMAP.md`
+anchors each row to them. Its text lives only in a temporary extract outside the repository, never copy it in. Only two
+rows (no I/O, EFI boundary) are `[ok]`.
 
 ## Commands
 
@@ -26,9 +28,9 @@ Run these from this directory; all four must pass before a change is done.
 - Write scratch output outside the repository; `git add -A` will commit it.
 - A test that cannot fail is not a test: break the code once, watch it fail, revert.
 - Commit messages carry no AI attribution trailer.
-- **No layout, offset, constant, threshold, section number or formula from memory.** Every `fat.*` row that needs one is
-  blocked on the specification text (`ROADMAP.md` D-F1). Cite the section in `docs/sources.md` in the same change as the
-  row that uses it. If the text is still absent, do not build the row; say so.
+- **No layout, offset, constant, threshold, section number or formula from memory.** Take them from `docs/sources.md`
+  (S-facts, read from `fatgen103`) and cite the fact number in the same change as the row that uses it. If a fact you
+  need is not there, read the text again and add it; do not guess. The `.doc` has no section numbers: cite headings.
 - Do not decide FAT12/16/32 from the BPB type string. The rule is the cluster-count rule, once read (`fat.kind`).
 - Read-only. The reader never writes; FSInfo values are hints and never bound a read, an index or a loop.
 - Check before allocating: no length, count, cluster number or offset from the image sizes an allocation or a loop before
