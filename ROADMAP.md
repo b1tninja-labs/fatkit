@@ -8,7 +8,7 @@ leads the Obligation cell and the milestone closes it.
 Status:
 
 - `[ok]` the named tests exist and passed, and each was shown to fail when the behaviour it checks was broken once
-  (mutation run, then reverted). No row is `[ok]` on 2026-12-04.
+  (mutation run, then reverted). Only `fat.hostile.noio` and `fat.efi.boundary` are `[ok]` on 2026-12-04: they need no specification text.
 - `[open]` not built; every named test is an `#[ignore]` stub under `tests/` whose reason names the row id (never
   deleted, filled in when the row is built).
 
@@ -52,8 +52,8 @@ until the text is supplied and read (D-F1). What the corpus does give is F1 to F
 | [open] | `fat.read.volume`: the public entry takes a `ByteSource` for one volume (no partition table, no EFI knowledge) and offers: open, list a directory, stat a path, read a file; the shared file-system trait is whatever `ntfskit` and `diskkit` agree (D-F2), and this row is where that design is first tested against a second implementation (M4) | `../diskkit/PLAN.md` | `read::volume_open_list_stat_read` (`#[ignore]` stubs) |
 | [open] | `fat.hostile.alloc`: no field sizes an allocation or a loop before it is checked against the source length and a cap: sector size, sectors per cluster, FAT size, root entry count, cluster count, chain length, directory size, long-name sequence length, file size. The cap list is the one in `ROADMAP.md` "Hostile-input caps"; each cap has a named constant and a test that crafts the field at 0, 1, max, max+1 and 0xFFFFFFFF (M2) | `AGENTS.md` invariant 4 | `hostile::alloc_crafted_fields_error_without_allocating` (`#[ignore]` stubs) |
 | [open] | `fat.hostile.truncate`: truncating a valid image at every structure boundary and flipping each byte of every small structure (BPB, FSInfo, the first FAT sectors, a directory cluster) never panics, loops or allocates unboundedly, through open, list and read (M2) | `AGENTS.md` invariant 4 | `hostile::truncate_truncation_and_bitflip_sweep_never_panics` (`#[ignore]` stubs) |
-| [open] | `fat.hostile.noio`: the core has no `std::fs`, `std::net`, clock or randomness, and no `unsafe`; the lint table forbids `unsafe`, a grep test enforces the rest (the model is `vhdkit`'s `tests/lint.rs`) (M1) | `PLAN.md`; `Cargo.toml` lint table | `hostile::noio_core_has_no_io_and_no_unsafe` (`#[ignore]` stubs) |
-| [open] | `fat.efi.boundary`: this crate holds no EFI constants, no system-partition GUID and no well-known path: those are `diskkit`'s and `efikit`'s; a grep test refuses `EFI`, `BOOTX64` and the system-partition GUID text in `src/` (M4) | `PLAN.md` (The EFI system partition) | `efi::boundary_no_efi_constants_in_src` (`#[ignore]` stubs) |
+| [ok] | `fat.hostile.noio`: the core has no `std::fs`, `std::net`, clock or randomness, and no `unsafe`; the lint table forbids `unsafe`, a grep test enforces the rest (the model is `vhdkit`'s `tests/lint.rs`) (M1) | `PLAN.md`; `Cargo.toml` lint table | `hostile::noio_core_has_no_io_and_no_unsafe` (filled in; shown to fail with a `std::fs` use added to `src/lib.rs`, then reverted) |
+| [ok] | `fat.efi.boundary`: this crate holds no EFI constants, no system-partition GUID and no well-known path: those are `diskkit`'s and `efikit`'s; a grep test refuses `EFI`, `BOOTX64` and the system-partition GUID text in `src/` (M4) | `PLAN.md` (The EFI system partition) | `efi::boundary_no_efi_constants_in_src` (filled in; shown to fail with a `BOOTX64` string added to `src/lib.rs`, then reverted) |
 
 ## Hostile-input caps
 
