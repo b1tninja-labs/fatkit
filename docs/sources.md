@@ -125,3 +125,30 @@ None of F1 to F8 or S1 to S34 comes from memory. Where the text and a common bel
 | A real FAT12, FAT16 and FAT32 image | none in the repository; hand-built images from S1 to S31 are the only vectors, so the tests prove the code agrees with this reading, not with real volumes. Only the owner can supply one |
 | Month lengths and the Gregorian leap rule used by `time::decode_date` | calendar knowledge, not in `fatgen103` (S23 gives only day 1 to 31); a day beyond the month is reported as invalid, a policy |
 | Whether Windows or other drivers accept volumes the text calls invalid (a cluster size over 32 KiB, `BPB_NumFATs` of 1, a non-512 sector size) | the text says some systems do; the reader's policy is D-F5 |
+
+## Real volume check (2026-12-05)
+
+The first non-hand-built bytes: the EFI system partition of a Windows Server 2025 Datacenter evaluation VHDX
+(build 26100.1742, Hyper-V Generation 2 disk, kept outside every repository and opened read-only through positioned
+reads). The partition was found through the GPT with `diskkit` and read through `vhdkit` by a scratch harness outside
+the repository; `tests/common/real.rs` holds the checks and `tests/real_volume.rs` runs them on a raw volume file named
+by `FATKIT_REAL_VOLUME` (skipped when unset; `FATKIT_REAL_EXPECT_ESP=1` adds the ESP assertions). Nothing from the
+volume is stored here: only counts and facts.
+
+| Fact the real bytes showed | Rows it bears on |
+|---|---|
+| 209,715,200-byte partition, 512-byte sectors, 1 sector per cluster, **401,408 data clusters**, decided **FAT32** by the cluster-count rule; the boot sector's type string says `FAT32   `, so S5 and S11 agree on a real volume | `fat.kind`, `fat.bpb.common`, `fat.bpb.fat32` |
+| The root holds one entry; the root chain starts at the cluster the BPB names | `fat.root` |
+| `EFI/Microsoft/Boot` lists 65 entries (files and subdirectories) of which **56 carry long names** assembled with a matching checksum; a locale directory name such as `en-US` decodes | `fat.dir.entry`, `fat.lfn.*`, `fat.dir.name`, `fat.dir.walk` |
+| `EFI/Microsoft/Boot/BCD` is 20,480 bytes, its chain holds its size, and its first four bytes are `regf`: the file's first cluster, the chain and the cluster-to-offset arithmetic (S10) are right | `fat.fat.entry`, `fat.chain.*`, `fat.read.file` |
+| The whole tree: 188 entries (45 directories, 143 files, depth 5), **no error**, every file's size field fits its chain (0 mismatches, 0 chains longer than needed), all 188 last-write stamps decode | `fat.dir.walk`, `fat.time`, `fat.read.file` |
+| `FSInfo` free-cluster hint 333,926 against 333,766 free FAT entries counted: **the hint is stale by 160 on a real volume**, which is why S17 says hints are "not necessarily correct" and why `fat.fsinfo` never trusts them | `fat.fsinfo` |
+
+Mutation check against the real bytes (the harness fails when the code is broken): the long-name slot offset, the
+long-name last-entry flag, the cluster-to-offset arithmetic and the FAT32 entry mask were each broken once and the
+real-volume checks failed. **Two mutations survived, so the real volume does not settle them**: the high 16 bits of a
+first cluster (every cluster on this volume is below 65,536) and a day-31 date. Those two stay settled only by the
+hand-built vectors.
+
+Not settled by this volume: FAT12 and FAT16 (no real image), a second FAT copy that disagrees, deleted entries, a
+volume with `BPB_FATSz` larger than needed, 4096-byte sectors, and a directory spanning many clusters.
