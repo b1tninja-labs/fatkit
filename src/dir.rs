@@ -140,15 +140,17 @@ pub struct DirIter<'a, S: ByteSource> {
 
 impl<S: ByteSource> DirIter<'_, S> {
     fn next_slot(&mut self) -> Result<Option<[u8; ENTRY_SIZE]>, Error> {
-        if (self.slot + 1) * ENTRY_SIZE as u64 > MAX_DIR_BYTES {
-            return Err(Error::Limit("directory size"));
-        }
+        // S31: no directory is larger than MAX_DIR_BYTES; hitting that size is only an error if more follows.
+        let over = self.slot * ENTRY_SIZE as u64 >= MAX_DIR_BYTES;
         let geo = self.vol.geometry();
         let off = match &mut self.place {
             Place::Fixed { offset, bytes } => {
                 let rel = self.slot * ENTRY_SIZE as u64;
                 if rel + ENTRY_SIZE as u64 > *bytes {
                     return Ok(None);
+                }
+                if over {
+                    return Err(Error::Limit("directory size"));
                 }
                 *offset + rel
             }
@@ -168,6 +170,9 @@ impl<S: ByteSource> DirIter<'_, S> {
                             *have = true;
                         }
                     }
+                }
+                if over {
+                    return Err(Error::Limit("directory size"));
                 }
                 let o = *base + *within;
                 *within += ENTRY_SIZE as u64;

@@ -5,10 +5,13 @@ hostile-input caps and the open owner decisions, `docs/sources.md` what was read
 layout and owner decisions are in `../diskkit/PLAN.md`. This crate is a read-only, sans-I/O reader for one FAT12/16/32
 volume; it is modelled on `../vhdkit`. It is not registered in `PORTFOLIO.md` or `projecthub`; the coordinator does that.
 
-**State on 2026-12-04: there is no parser code.** The FAT specification (`fatgen103` v1.03) is not in the reference
-corpus but was fetched from Microsoft and read in full; `docs/sources.md` records its facts as S1 to S34 and `ROADMAP.md`
-anchors each row to them. Its text lives only in a temporary extract outside the repository, never copy it in. Only two
-rows (no I/O, EFI boundary) are `[ok]`.
+**State on 2026-12-05: M1 to M4 are built.** The crate reads FAT12/16/32 volumes: boot sector and type decision
+(`bpb`), `FSInfo` hints (`fsinfo`), FAT entries and chains (`fat`, `chain`), directory entries, short and long names, time
+(`dirent`, `name`, `lfn`, `time`), directories and tree walk (`dir`), file reads (`file`) and the `Volume` entry point
+(`volume`). All rows are `[ok]` in `ROADMAP.md` except `fat.spec.source` (the spec text is read but not in the corpus,
+D-F1) and `fat.hostile.alloc` (allocation is not measured: needs a probe crate). No real FAT image has been tested: every
+vector is hand-built from `docs/sources.md` S1 to S34, in `tests/common`. The spec text lives only in a temporary extract
+outside the repository; never copy it in.
 
 ## Commands
 
@@ -31,7 +34,7 @@ Run these from this directory; all four must pass before a change is done.
 - **No layout, offset, constant, threshold, section number or formula from memory.** Take them from `docs/sources.md`
   (S-facts, read from `fatgen103`) and cite the fact number in the same change as the row that uses it. If a fact you
   need is not there, read the text again and add it; do not guess. The `.doc` has no section numbers: cite headings.
-- Do not decide FAT12/16/32 from the BPB type string. The rule is the cluster-count rule, once read (`fat.kind`).
+- Do not decide FAT12/16/32 from the BPB type string. The rule is the cluster-count rule (`fat.kind`, S11).
 - Read-only. The reader never writes; FSInfo values are hints and never bound a read, an index or a loop.
 - Check before allocating: no length, count, cluster number or offset from the image sizes an allocation or a loop before
   it is checked against the source and a cap (`ROADMAP.md`, "Hostile-input caps").

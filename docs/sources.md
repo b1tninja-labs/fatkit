@@ -123,4 +123,5 @@ None of F1 to F8 or S1 to S34 comes from memory. Where the text and a common bel
 | ECMA-107 content | imported, not read here (the claims in the Documents table about it are the importing agent's) |
 | UEFI chapter 13 content | downloaded, not read here |
 | A real FAT12, FAT16 and FAT32 image | none in the repository; hand-built images from S1 to S31 are the only vectors, so the tests prove the code agrees with this reading, not with real volumes. Only the owner can supply one |
+| Month lengths and the Gregorian leap rule used by `time::decode_date` | calendar knowledge, not in `fatgen103` (S23 gives only day 1 to 31); a day beyond the month is reported as invalid, a policy |
 | Whether Windows or other drivers accept volumes the text calls invalid (a cluster size over 32 KiB, `BPB_NumFATs` of 1, a non-512 sector size) | the text says some systems do; the reader's policy is D-F5 |

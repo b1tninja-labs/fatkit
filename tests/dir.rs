@@ -404,3 +404,99 @@ fn walk_entry_count_cap_enforced() {
     assert_eq!(fatkit::dir::MAX_WALK_ENTRIES, 1 << 22);
     assert_eq!(fatkit::dir::MAX_DIR_BYTES, 65_536 * 32); // S31
 }
+
+#[test]
+fn walk_dot_entries_are_recognised_only_in_the_first_two_slots() {
+    use fatkit::volume::DirRef;
+    let mut img = Img::new(K::F16, 5000, 1);
+    let d = img.short(b"SUB        ", 0x10, 3, 0);
+    let e = img.short(b"AFTER   TXT", 0x20, 0, 0);
+    img.chain(&[3]);
+    img.chain(&[4]);
+    img.put_root(&[d, img.short(b"SWAP       ", 0x10, 4, 0)]);
+    // SUB: `.`, `..`, then a third entry that is also named `.`, then a file
+    let mut sub = img.dot_entries(3, 0).to_vec();
+    sub.push(img.short(b".          ", 0x20, 0, 0));
+    sub.push(e);
+    img.put_dir(3, &sub);
+    // SWAP: `..` before `.`: neither is in the slot S22 gives it, so both are ordinary entries
+    let swapped = [
+        img.short(b"..         ", 0x10, 0, 0),
+        img.short(b".          ", 0x10, 4, 0),
+    ];
+    img.put_dir(4, &swapped);
+    let vol = Volume::open(img.src).unwrap();
+    let names = |c: u32| -> Vec<String> {
+        vol.read_dir(DirRef {
+            cluster: c,
+            is_root: false,
+        })
+        .unwrap()
+        .map(|e| e.unwrap().name())
+        .collect()
+    };
+    assert_eq!(names(3), [".", "AFTER.TXT"]);
+    assert_eq!(names(4), ["..", "."]);
+    // a directory with no valid first cluster cannot be opened (S22)
+    for c in [0, 1, 5002] {
+        assert!(matches!(
+            vol.read_dir(DirRef {
+                cluster: c,
+                is_root: false
+            }),
+            Err(Error::Corrupt(_))
+        ));
+    }
+}
+
+#[test]
+fn walk_skips_labels_and_resolve_skips_dot_components() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    let label = img.short(b"MYDISK     ", 0x08, 0, 0);
+    let d = img.short(b"SUB        ", 0x10, 3, 0);
+    img.chain(&[3]);
+    img.put_root(&[label, d]);
+    let mut sub = img.dot_entries(3, 0).to_vec();
+    sub.push(img.short(b"HELLO   TXT", 0x20, 0, 0));
+    img.put_dir(3, &sub);
+    let vol = Volume::open(img.src).unwrap();
+    assert_eq!(vol.read_dir(vol.root()).unwrap().count(), 2); // the listing shows the label
+    let mut seen = Vec::new();
+    vol.walk(&mut |w| {
+        seen.push(w.entry.name());
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(seen, ["SUB", "HELLO.TXT"]); // the walk does not
+    assert!(vol.resolve("MYDISK").unwrap().is_none()); // a label is not a file or directory
+    assert!(vol.resolve("./sub/./hello.txt").unwrap().is_some());
+    assert!(vol.resolve("").unwrap().is_none());
+}
+
+#[test]
+fn walk_directory_over_the_size_cap_is_refused() {
+    // 64 KiB clusters, so a 65,536-entry directory (the S31 limit) is 32 clusters
+    let build = |clusters: u32| {
+        let mut img = Img::new(K::F16, 5000, 128);
+        let list: Vec<u32> = (3..3 + clusters).collect();
+        img.chain(&list);
+        let file = img.short(b"F          ", 0x20, 0, 0);
+        let cluster: Vec<u8> = (0..2048).flat_map(|_| file).collect();
+        for c in &list {
+            img.put_cluster(*c, &cluster);
+        }
+        let d = img.short(b"BIG        ", 0x10, 3, 0);
+        img.put_root(&[d]);
+        Volume::open(img.src).unwrap()
+    };
+    let at_cap = build(32);
+    let big = at_cap.resolve("big").unwrap().unwrap().dir_ref().unwrap();
+    assert_eq!(at_cap.read_dir(big).unwrap().flatten().count(), 65_536);
+    assert!(at_cap.read_dir(big).unwrap().all(|e| e.is_ok()));
+    let over = build(33);
+    let big = over.resolve("big").unwrap().unwrap().dir_ref().unwrap();
+    let items: Vec<_> = over.read_dir(big).unwrap().collect();
+    assert_eq!(items.len(), 65_537);
+    assert!(items[..65_536].iter().all(Result::is_ok));
+    assert!(matches!(items[65_536], Err(Error::Limit(_))));
+}
