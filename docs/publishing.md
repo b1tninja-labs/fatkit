@@ -44,7 +44,7 @@ so it is not the check) and the packaged crate **verifies** (it builds from its 
 
 `fatkit-cli` depends on `fatkit = { version = "0.1.0", path = ".." }`: the version is in place beside the path, as
 publishing needs. `cargo package -p fatkit-cli` resolves that dependency from crates.io, where `fatkit` does not exist
-until the library is published, so it fails to verify (the exact error, 2026-12-05: `no matching package named \`fatkit\` found, location searched: crates.io index`); only its file list can be checked now, and it is clean. After
+until the library is published, so it fails to verify (the exact error, 2026-12-05: "no matching package named fatkit found, location searched: crates.io index"); only its file list can be checked now, and it is clean. After
 the library's first publish, `cargo package -p fatkit-cli` is the check.
 
 ## What must change before the first real publish (not changed yet)
