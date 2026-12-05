@@ -152,3 +152,32 @@ hand-built vectors.
 
 Not settled by this volume: FAT12 and FAT16 (no real image), a second FAT copy that disagrees, deleted entries, a
 volume with `BPB_FATSz` larger than needed, 4096-byte sectors, and a directory spanning many clusters.
+
+## Volumes made by dosfstools (2026-12-05)
+
+FAT12 and FAT16 had only hand-built vectors, and the real ESP is FAT32 with every cluster below 65,536. So
+`tools/make_fixtures.ps1` builds three volumes in a throwaway Linux container with `mkfs.vfat` and `mtools` (dosfstools
+4.2, software that is not fatkit and does not share its reading of the format), fills them with synthetic content from
+`tools/populate.py`, and has `fsck.vfat` confirm each is consistent. The images are generated, never committed.
+`tests/mkfs_fixtures.rs` runs when `FATKIT_FIXTURE_DIR` names the output directory.
+
+| Volume | Made with | What it adds over the hand-built vectors |
+|---|---|---|
+| `fat12.img` | 1,440 KiB, 1 sector per cluster, 512 root entries; a 200,000-byte first file | 2,829 clusters decided FAT12; 12-bit packing of both parities on a real chain that crosses the FAT sector boundary at cluster 341; a root of more than 256 entries |
+| `fat16.img` | 32 MiB, 2 sectors per cluster, 512 root entries | 32,623 clusters decided FAT16; the fixed root region; 16-bit entries |
+| `fat32.img` | 40 MiB, 1 sector per cluster, 32 reserved sectors; a 33,792,000-byte first file | 80,628 clusters decided FAT32; later files start above cluster 65,535, so the high word of a first cluster is used; the root as a chain |
+
+All three: 175 or 176 objects (files and directories, a directory spanning several clusters, a fragmented file made by
+deleting a file and writing a larger one, 167 long names), serial number and label as `mkfs.vfat -i -n` set them, the
+cluster count equal to `fsck.vfat`'s, every file's content equal to the generator's pattern, every file's write time
+equal to the one set with `touch` (including 2020-02-29 and 2100-03-01, the latter inside the range S23 gives), and
+every file's size agreeing with its chain. Directory times are the container's clock (`mmd` stamps them), so only a
+sanity bound is checked.
+
+Mutation check against these volumes: the FAT12 nibble choice and offset, the root and data region offsets, the root
+size, the long-name offsets and last-entry flag, the cluster arithmetic and the high word of the first cluster were each
+broken once and the test failed. **Survived, so only the hand-built vectors settle them**: the end-of-chain thresholds
+(mtools writes 0xFFF, 0xFFFF and 0x0FFFFFFF, which any threshold at or below them accepts) and the leap-year rule at
+2100 and 2000. Both are covered by `tests/chain.rs` and `tests/time.rs`.
+
+FAT12 and FAT16 now have an independent implementation's volumes; they still have **no volume written by Windows**.

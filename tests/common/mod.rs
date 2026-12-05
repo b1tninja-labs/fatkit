@@ -191,5 +191,6 @@ impl Fields {
     }
 }
 
+pub mod filesrc;
 pub mod img;
 pub mod real;

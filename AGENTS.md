@@ -9,8 +9,8 @@ volume; it is modelled on `../vhdkit`. It is not registered in `PORTFOLIO.md` or
 (`bpb`), `FSInfo` hints (`fsinfo`), FAT entries and chains (`fat`, `chain`), directory entries, short and long names, time
 (`dirent`, `name`, `lfn`, `time`), directories and tree walk (`dir`), file reads (`file`) and the `Volume` entry point
 (`volume`). All rows are `[ok]` in `ROADMAP.md` except `fat.spec.source` (the spec text is read but not in the corpus,
-D-F1). Allocation is measured by `fatkit-allocprobe/` (a separate crate holding the only `unsafe`: run `cargo test` inside it). One real FAT32 volume (a Windows ESP) has been checked, see `docs/sources.md` "Real volume check"; FAT12 and FAT16 have only
-hand-built vectors (`tests/common`, from S1 to S34). The real check is env-gated: `FATKIT_REAL_VOLUME` names a raw volume file. The spec text lives only in a temporary extract
+D-F1). Allocation is measured by `fatkit-allocprobe/` (a separate crate holding the only `unsafe`: run `cargo test` inside it). One real FAT32 volume (a Windows ESP) has been checked, see `docs/sources.md` "Real volume check";  Volumes made by dosfstools (`tools/make_fixtures.ps1`, needs Docker) cover FAT12, FAT16 and FAT32 independently:
+`FATKIT_FIXTURE_DIR` runs `tests/mkfs_fixtures.rs`. The real checks are env-gated: `FATKIT_REAL_VOLUME` names a raw volume file. The spec text lives only in a temporary extract
 outside the repository; never copy it in.
 
 ## Commands
