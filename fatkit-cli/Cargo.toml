@@ -1,0 +1,21 @@
+[package]
+name = "fatkit-cli"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Command-line front end for fatkit: info, ls and cat on a raw FAT volume image, opened read-only."
+license = "Apache-2.0"
+repository = "https://github.com/b1tninja-labs/fatkit"
+# Never published on its own: it exists so the fatkit crate itself keeps no I/O.
+publish = false
+
+[dependencies]
+fatkit = { path = ".." }
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

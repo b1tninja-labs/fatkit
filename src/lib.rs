@@ -1,5 +1,4 @@
-//! Read-only, sans-I/O FAT12/FAT16/FAT32 volume reader; the UEFI system partition is a FAT volume, so EFI paths are conventions over this crate
-
+#![doc = include_str!("../README.md")]
 #![no_std]
 
 extern crate alloc;

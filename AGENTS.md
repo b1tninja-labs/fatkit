@@ -13,14 +13,19 @@ D-F1). Allocation is measured by `fatkit-allocprobe/` (a separate crate holding 
 `FATKIT_FIXTURE_DIR` runs `tests/mkfs_fixtures.rs`. The real checks are env-gated: `FATKIT_REAL_VOLUME` names a raw volume file. The spec text lives only in a temporary extract
 outside the repository; never copy it in.
 
+`README.md` is also the crate's front page (`#![doc = include_str!]`), so its Rust code blocks are doctests (fence shell
+commands as `text`). `fatkit-cli/` is a separate workspace member (the only std I/O front end); `fatkit-allocprobe/` is
+excluded from the workspace and holds the only `unsafe`. `CHANGELOG.md` records the pre-MVP state. `publish = false`
+stays until the owner decides.
+
 ## Commands
 
 Run these from this directory; all four must pass before a change is done.
 
-    cargo fmt --check
-    cargo clippy --all-targets -- -D warnings
-    cargo test
-    cargo doc --no-deps
+    cargo fmt --all --check
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo test --workspace
+    cargo doc --no-deps --workspace
 
 ## Invariants
 
