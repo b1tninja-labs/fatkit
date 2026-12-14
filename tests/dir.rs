@@ -227,7 +227,7 @@ fn name_invalid_bytes_do_not_panic() {
     for b in 0..=u8::MAX {
         let mut raw = *b"ABCDEFGHIJK";
         raw[3] = b;
-        let expect = b < 0x20 || illegal.contains(&b);
+        let expect = b < 0x20 || illegal.contains(&b) || b.is_ascii_lowercase();
         let n = ShortName::from_raw(&raw);
         assert_eq!(n.has_illegal_bytes(), expect, "byte {b:#04x}");
         assert!(!n.as_bytes().is_empty(), "illegal names are still returned");

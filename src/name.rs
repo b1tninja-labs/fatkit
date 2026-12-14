@@ -12,11 +12,15 @@ use crate::dirent::{E5_ESCAPE, FREE_MARK, is_dot_name, is_dotdot_name};
 pub const MAX_SHORT_NAME_LEN: usize = 12;
 
 /// Whether `byte` at position `index` of the 11-byte field is legal in a short name (S21): not below 0x20 (except
-/// 0x05 at index 0, the escape for 0xE5), and not one of `" * + , . / : ; < = > ? [ \ ] |`.
+/// 0x05 at index 0, the escape for 0xE5), not one of `" * + , . / : ; < = > ? [ \ ] |`, and not an ASCII lower-case
+/// letter (which bytes above 0x7F are lower case depends on the code page, so none is judged).
 #[must_use]
 pub const fn is_legal_name_byte(byte: u8, index: usize) -> bool {
     if byte < 0x20 {
         return byte == E5_ESCAPE && index == 0;
+    }
+    if byte.is_ascii_lowercase() {
+        return false;
     }
     !matches!(
         byte,

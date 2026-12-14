@@ -127,3 +127,13 @@ fn label_and_type_string_need_the_extended_boot_signature() {
         assert_eq!(vol.info().fs_type, [b' '; 8]);
     }
 }
+
+/// S21 and the `DIR_Name[0]` text: lower case is not allowed in `DIR_Name`. It is reported, not refused.
+/// Which bytes above 0x7F are lower case depends on the code page, so only ASCII is judged.
+#[test]
+fn lower_case_short_name_bytes_are_reported_as_illegal() {
+    let name = fatkit::name::ShortName::from_raw(b"ReadMe  TXT");
+    assert!(name.has_illegal_bytes());
+    assert_eq!(name.as_bytes(), b"ReadMe.TXT");
+    assert!(!fatkit::name::ShortName::from_raw(b"R\x82         ").has_illegal_bytes());
+}
