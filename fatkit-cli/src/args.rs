@@ -3,11 +3,13 @@
 /// What the command line asked for.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
-    pub offset: u64,
+    pub offset: Option<u64>,
     pub length: Option<u64>,
     pub json: bool,
     pub recursive: bool,
     pub max_bytes: Option<u64>,
+    /// The partition of a disk image or VHDX to open.
+    pub partition: Option<usize>,
     pub positional: Vec<String>,
 }
 
@@ -19,11 +21,13 @@ commands:
   stat    <image> <path>               everything the volume records about one entry
   cat     <image> <path>               write a file to standard output
   extract <image> <path> <dest>        copy a file or a directory tree to a new place on this machine
+  partitions <image>                   list the partitions of a raw disk image (GPT or MBR) or a VHDX
 
 options:
+  --partition N   the volume is partition N of the image (see partitions); not with --offset or --length
   --offset N      the volume starts N bytes into the image (default 0)
   --length N      the volume is N bytes long (default: the rest of the image)
-  --json          machine-readable output (info, ls, stat)
+  --json          machine-readable output (info, ls, stat, partitions)
   -r, --recursive list the whole tree below the path (ls)
   --max-bytes N   raise the cap on bytes written by cat and extract (default 16M); K, M, G suffixes
 
@@ -47,6 +51,15 @@ pub fn parse_size(text: &str) -> Result<u64, String> {
         .ok_or_else(|| format!("{text:?} is not a number of bytes"))
 }
 
+/// A partition number: a decimal number from 1.
+fn parse_partition(text: &str) -> Result<usize, String> {
+    match text.parse::<usize>() {
+        Ok(0) => Err("partitions are numbered from 1".to_string()),
+        Ok(n) => Ok(n),
+        Err(_) => Err(format!("{text:?} is not a partition number")),
+    }
+}
+
 pub fn parse(args: Vec<String>) -> Result<Args, String> {
     let mut out = Args::default();
     let mut it = args.into_iter();
@@ -64,11 +77,15 @@ pub fn parse(args: Vec<String>) -> Result<Args, String> {
             "--" => only_positional = true,
             "--json" => out.json = true,
             "-r" | "--recursive" => out.recursive = true,
-            "--offset" => out.offset = parse_size(&value("--offset")?)?,
+            "--offset" => out.offset = Some(parse_size(&value("--offset")?)?),
             "--length" => out.length = Some(parse_size(&value("--length")?)?),
+            "--partition" => out.partition = Some(parse_partition(&value("--partition")?)?),
             "--max-bytes" => out.max_bytes = Some(parse_size(&value("--max-bytes")?)?),
             _ => return Err(format!("unknown option {a}\n{USAGE}")),
         }
+    }
+    if out.partition.is_some() && (out.offset.is_some() || out.length.is_some()) {
+        return Err("--partition cannot be used with --offset or --length".to_string());
     }
     Ok(out)
 }
@@ -105,12 +122,28 @@ mod tests {
     #[test]
     fn options_may_come_before_or_after_and_unknown_ones_are_refused() {
         let a = parse(s(&["ls", "--json", "img", "-r", "--offset", "1K", "/x"])).unwrap();
-        assert_eq!((a.json, a.recursive, a.offset), (true, true, 1024));
+        assert_eq!((a.json, a.recursive, a.offset), (true, true, Some(1024)));
         assert_eq!(a.positional, ["ls", "img", "/x"]);
         assert!(parse(s(&["ls", "--frob"])).is_err());
         assert!(parse(s(&["ls", "--offset"])).is_err());
         // after `--` a leading dash is just a file name
         let a = parse(s(&["cat", "img", "--", "-odd name"])).unwrap();
         assert_eq!(a.positional, ["cat", "img", "-odd name"]);
+    }
+
+    #[test]
+    fn partition_numbers_start_at_1_and_exclude_offset_and_length() {
+        let a = parse(s(&["ls", "img", "--partition", "3"])).unwrap();
+        assert_eq!(a.partition, Some(3));
+        for bad in [
+            &["ls", "--partition", "0"][..],
+            &["ls", "--partition", "-1"],
+            &["ls", "--partition", "1K"],
+            &["ls", "--partition"],
+            &["ls", "--partition", "1", "--offset", "0"],
+            &["ls", "--length", "512", "--partition", "1"],
+        ] {
+            assert!(parse(s(bad)).is_err(), "{bad:?}");
+        }
     }
 }

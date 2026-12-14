@@ -14,6 +14,8 @@ include = ["src/**", "tests/**", "README.md"]
 
 [dependencies]
 fatkit = { version = "0.1.0", path = ".." }
+diskkit = "0.1"
+vhdkit = "0.1"
 
 [lints.rust]
 unsafe_code = "forbid"
