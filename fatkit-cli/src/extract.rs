@@ -4,7 +4,7 @@
 //! is ever overwritten (files are created new), the total is checked against the cap before the first byte is
 //! written, and the library's depth cap and cycle check bound the tree.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -103,6 +103,20 @@ fn copy_file<S: ByteSource>(vol: &Volume<S>, entry: &Entry, dest: &Path) -> Resu
                 format!("{}: {e}", dest.display())
             }
         })?;
+    // The file was created just above, so it is ours to remove: a part of a file must not be left looking whole.
+    let copied = copy_data(vol, entry, &mut out, dest);
+    drop(out);
+    copied.inspect_err(|_| {
+        let _ = fs::remove_file(dest);
+    })
+}
+
+fn copy_data<S: ByteSource>(
+    vol: &Volume<S>,
+    entry: &Entry,
+    out: &mut File,
+    dest: &Path,
+) -> Result<u64, String> {
     let mut buf = vec![0u8; 64 * 1024];
     let mut offset = 0u64;
     let mut reader = vol
@@ -126,6 +140,34 @@ fn copy_file<S: ByteSource>(vol: &Volume<S>, entry: &Entry, dest: &Path) -> Resu
         );
     }
     Ok(offset)
+}
+
+/// Create the listed directories and files under `dest`.
+fn write_tree<S: ByteSource>(
+    vol: &Volume<S>,
+    items: &[(Vec<String>, bool, Entry)],
+    dest: &Path,
+    summary: &mut Summary,
+) -> Result<(), String> {
+    for (parts, is_dir, e) in items {
+        let mut path: PathBuf = dest.to_path_buf();
+        for p in parts {
+            path.push(p);
+        }
+        if *is_dir {
+            fs::create_dir(&path).map_err(|err| {
+                format!(
+                    "{}: {err} (two names may collide after cleaning)",
+                    path.display()
+                )
+            })?;
+            summary.directories += 1;
+        } else {
+            summary.bytes += copy_file(vol, e, &path)?;
+            summary.files += 1;
+        }
+    }
+    Ok(())
 }
 
 /// Extract `entry` (a file, or a directory as `dir`) to `dest`, which must not exist.
@@ -182,24 +224,12 @@ pub fn extract<S: ByteSource>(
 
     fs::create_dir(dest).map_err(|e| format!("{}: {e}", dest.display()))?;
     summary.directories += 1;
-    for (parts, is_dir, e) in &items {
-        let mut path: PathBuf = dest.to_path_buf();
-        for p in parts {
-            path.push(p);
-        }
-        if *is_dir {
-            fs::create_dir(&path).map_err(|err| {
-                format!(
-                    "{}: {err} (two names may collide after cleaning)",
-                    path.display()
-                )
-            })?;
-            summary.directories += 1;
-        } else {
-            summary.bytes += copy_file(vol, e, &path)?;
-            summary.files += 1;
-        }
-    }
+    write_tree(vol, &items, dest, &mut summary).map_err(|e| {
+        format!(
+            "{e}\nthe extraction is incomplete: what was written before this is left in {}",
+            dest.display()
+        )
+    })?;
     Ok(summary)
 }
 

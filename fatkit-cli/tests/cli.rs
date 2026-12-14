@@ -1029,3 +1029,30 @@ fn image_open_partitions_of_qemu_made_images() {
         eprintln!("{p}: partitions {first} and {second} read");
     }
 }
+
+/// `tiny_volume` with `HELLO.TXT` claiming 600 bytes while the FAT entry of its only cluster says "free": the first
+/// cluster reads, and following the chain then fails.
+fn broken_chain_volume() -> Vec<u8> {
+    let mut v = tiny_volume();
+    v[3 * BPS + 28..3 * BPS + 32].copy_from_slice(&600u32.to_le_bytes());
+    set_fat12(&mut v, 2, 0);
+    v
+}
+
+#[test]
+fn a_failed_extract_leaves_no_partial_file_and_says_what_is_left() {
+    let img = image_of("partial", &broken_chain_volume());
+    let file = scratch("partial-file");
+    let out = run(&["extract", img.path(), "hello.txt", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!file.exists(), "a partial file looks like a good one");
+
+    // in a tree, what was extracted before the failure stays, and the message says so
+    let dir = scratch("partial-tree");
+    let out = run(&["extract", img.path(), "/", dir.to_str().unwrap()]);
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{message}");
+    assert!(!dir.join("HELLO.TXT").exists(), "{message}");
+    assert!(message.contains("incomplete"), "{message}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
