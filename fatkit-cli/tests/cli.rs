@@ -854,7 +854,7 @@ fn image_open_a_partition_of_a_vhdx() {
             bytes,
             "the image is not written"
         );
-        // --offset and --length still address the file itself, not the virtual disk
+        // without --partition the volume is the whole virtual disk, which here holds a partition table
         refused(&["info", p], "not a FAT volume");
     }
 }
@@ -1354,4 +1354,16 @@ fn a_deep_tree_does_not_cost_memory_for_every_path() {
     if let Some(peak) = peak {
         assert!(peak < 128 << 20, "peak resident memory {peak} bytes");
     }
+}
+
+/// A virtual disk without a partition table is a volume, and is opened the way `partitions` says to.
+#[test]
+fn a_vhdx_holding_a_bare_volume_opens_without_partition() {
+    let bytes = vhdx_of(&tiny_volume(), 512).build();
+    let img = image_of("vhdx-bare", &bytes);
+    let p = img.path();
+    refused(&["partitions", p], "itself a FAT volume");
+    assert_eq!(ok(&["cat", p, "hello.txt"]), "hello");
+    // --offset and --length address the file itself
+    refused(&["info", p, "--offset", "0"], "not a FAT volume");
 }

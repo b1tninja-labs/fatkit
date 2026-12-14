@@ -64,7 +64,12 @@ fn open(a: &Args, image: &str) -> Result<Volume<Window>, String> {
     if let Some(number) = a.partition {
         return open_partition(image, number);
     }
-    let disk = Disk::raw(image)?;
+    // With no window asked for, the volume is the whole disk, which for a VHDX is the virtual one.
+    let disk = if a.offset.is_none() && a.length.is_none() {
+        Disk::detect(image)?
+    } else {
+        Disk::raw(image)?
+    };
     let offset = a.offset.unwrap_or(0);
     let available = disk
         .len()
