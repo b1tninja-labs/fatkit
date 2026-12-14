@@ -54,48 +54,124 @@ impl<S: ByteSource> Volume<S> {
     /// Zero means the end of the file (or of the chain, if the size field claims more than the chain holds).
     ///
     /// The work is bounded by the chain length (at most the cluster count) and by `buf.len()`; nothing is
-    /// allocated.
+    /// allocated. Each call walks the chain from its start: to read a file in pieces use [`Volume::file_reader`].
     ///
     /// # Errors
     ///
     /// [`Error::Invalid`] for a directory or other non-file; chain errors ([`Error::Corrupt`]) and source errors.
     pub fn read_file(&self, e: &Entry, offset: u64, buf: &mut [u8]) -> Result<usize, Error> {
+        let mut reader = self.file_reader(e)?;
+        reader.seek(offset);
+        reader.read(buf)
+    }
+
+    /// A reader of the file that keeps its place in the cluster chain, so that reading the file in order
+    /// follows each link once.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Invalid`] for a directory or other non-file.
+    pub fn file_reader(&self, e: &Entry) -> Result<FileReader<'_, S>, Error> {
         if e.class() != ShortClass::File {
             return Err(Error::Invalid("not a file"));
         }
-        let size = u64::from(e.size());
-        if offset >= size || buf.is_empty() || e.first_cluster == 0 {
+        Ok(FileReader {
+            vol: self,
+            first_cluster: e.first_cluster,
+            size: u64::from(e.size()),
+            position: 0,
+            chain: Chain::new(&self.src, self.geometry(), e.first_cluster),
+            at: None,
+        })
+    }
+}
+
+/// A position in one file of a volume, made by [`Volume::file_reader`]. It allocates nothing.
+#[derive(Debug)]
+pub struct FileReader<'a, S: ByteSource> {
+    vol: &'a Volume<S>,
+    first_cluster: u32,
+    size: u64,
+    position: u64,
+    chain: Chain<'a, S>,
+    /// The last cluster the chain yielded, and its index in the file.
+    at: Option<(u64, u32)>,
+}
+
+impl<S: ByteSource> FileReader<'_, S> {
+    /// The offset in the file of the next byte [`FileReader::read`] returns.
+    #[must_use]
+    pub const fn position(&self) -> u64 {
+        self.position
+    }
+
+    /// Move to `offset`, which may be past the end. Nothing is read until the next [`FileReader::read`];
+    /// moving back to an earlier cluster makes that read walk the chain from its start again.
+    pub const fn seek(&mut self, offset: u64) {
+        self.position = offset;
+    }
+
+    /// Read from the position and advance it by the count returned, as [`Volume::read_file`] does at an
+    /// offset. Zero means the end of the file or of its chain. On an error the position does not move.
+    ///
+    /// # Errors
+    ///
+    /// Chain errors ([`Error::Corrupt`]) and source errors.
+    pub fn read(&mut self, buf: &mut [u8]) -> Result<usize, Error> {
+        if self.position >= self.size || buf.is_empty() || self.first_cluster == 0 {
             return Ok(0);
         }
-        let want = usize::try_from((size - offset).min(buf.len() as u64)).unwrap_or(buf.len());
-        let geo = self.geometry();
+        let want =
+            usize::try_from((self.size - self.position).min(buf.len() as u64)).unwrap_or(buf.len());
+        let geo = self.vol.geometry();
         let cb = geo.cluster_bytes();
-        let mut within = offset % cb;
-        let mut chain = Chain::new(&self.src, geo, e.first_cluster);
-        for _ in 0..offset / cb {
-            match chain.next() {
-                None => return Ok(0),
-                Some(Err(err)) => return Err(err),
-                Some(Ok(_)) => {}
-            }
-        }
         let mut done = 0usize;
         while done < want {
-            let cluster = match chain.next() {
-                None => break,
-                Some(Err(err)) => return Err(err),
-                Some(Ok(c)) => c,
+            let offset = self.position + done as u64;
+            let Some(cluster) = self.cluster(offset / cb)? else {
+                break;
             };
+            let within = offset % cb;
             let room = usize::try_from(cb - within).unwrap_or(usize::MAX);
             let n = room.min(want - done);
             let at = geo
                 .cluster_offset(cluster)?
                 .checked_add(within)
                 .ok_or(Error::Invalid("cluster offset"))?;
-            self.src.read_at(at, &mut buf[done..done + n])?;
+            self.vol.src.read_at(at, &mut buf[done..done + n])?;
             done += n;
-            within = 0;
         }
+        self.position += done as u64;
         Ok(done)
+    }
+
+    fn restart(&mut self) {
+        self.chain = Chain::new(&self.vol.src, self.vol.geometry(), self.first_cluster);
+        self.at = None;
+    }
+
+    /// The cluster at `index` of the chain, `None` when the chain ends before it.
+    fn cluster(&mut self, index: u64) -> Result<Option<u32>, Error> {
+        if self.at.is_some_and(|(held, _)| held > index) {
+            self.restart();
+        }
+        loop {
+            if let Some((held, cluster)) = self.at {
+                if held == index {
+                    return Ok(Some(cluster));
+                }
+            }
+            match self.chain.next() {
+                None => return Ok(None),
+                // A walk ends at its first error; start over so that asking again reports it again.
+                Some(Err(err)) => {
+                    self.restart();
+                    return Err(err);
+                }
+                Some(Ok(cluster)) => {
+                    self.at = Some((self.at.map_or(0, |(held, _)| held + 1), cluster));
+                }
+            }
+        }
     }
 }

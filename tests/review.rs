@@ -212,3 +212,78 @@ fn media_byte_in_fat0_is_compared_on_request() {
         assert!(!Volume::open(&src).unwrap().fat_media_matches().unwrap());
     }
 }
+
+/// `read_file` walks the chain from its start on every call, so reading a file in pieces costs the square
+/// of its length. A `FileReader` keeps its place.
+#[test]
+fn sequential_reads_through_a_reader_walk_the_chain_once() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    let clusters: Vec<u32> = (2..402).collect();
+    img.chain(&clusters);
+    for &c in &clusters {
+        img.put_cluster(c, &[c as u8; 512]);
+    }
+    let file = img.short(b"BIG     BIN", 0x20, 2, 400 * 512 - 7);
+    img.put_root(&[file]);
+    let vol = Volume::open(Counting::new(&img.src)).unwrap();
+    let entry = vol.resolve("BIG.BIN").unwrap().unwrap();
+    let before = vol.source().reads.get();
+    let mut reader = vol.file_reader(&entry).unwrap();
+    let mut all = Vec::new();
+    let mut buf = [0u8; 512];
+    loop {
+        let n = reader.read(&mut buf).unwrap();
+        if n == 0 {
+            break;
+        }
+        all.extend_from_slice(&buf[..n]);
+    }
+    // 400 data reads and one FAT read per link.
+    assert!(vol.source().reads.get() - before <= 800);
+    assert_eq!(all.len(), 400 * 512 - 7);
+    assert_eq!(reader.position(), all.len() as u64);
+    for (i, &b) in all.iter().enumerate() {
+        assert_eq!(b, (i / 512 + 2) as u8, "byte {i}");
+    }
+    // Backwards, forwards, past the end, and pieces that straddle clusters.
+    for offset in [
+        0,
+        100_000,
+        511,
+        512,
+        1000,
+        204_000,
+        204_793,
+        204_800,
+        u64::MAX,
+        3,
+    ] {
+        let mut a = [0u8; 1300];
+        let mut b = [0u8; 1300];
+        reader.seek(offset);
+        let n = reader.read(&mut a).unwrap();
+        assert_eq!(
+            n,
+            vol.read_file(&entry, offset, &mut b).unwrap(),
+            "{offset}"
+        );
+        assert_eq!(a, b, "{offset}");
+    }
+}
+
+/// A broken chain stays an error: a second read must not turn it into a clean end of file.
+#[test]
+fn a_reader_repeats_a_chain_error() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    img.set_fat(2, 3); // cluster 3 is left free
+    let file = img.short(b"BAD     BIN", 0x20, 2, 4 * 512);
+    img.put_root(&[file]);
+    let vol = Volume::open(img.src).unwrap();
+    let entry = vol.resolve("BAD.BIN").unwrap().unwrap();
+    let mut reader = vol.file_reader(&entry).unwrap();
+    let mut buf = [0u8; 4 * 512];
+    for _ in 0..3 {
+        assert!(matches!(reader.read(&mut buf), Err(Error::Corrupt(_))));
+        assert_eq!(reader.position(), 0);
+    }
+}
