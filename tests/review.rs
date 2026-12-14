@@ -114,3 +114,16 @@ fn long_entry_with_a_nonzero_type_is_not_name_text() {
         .collect();
     assert_eq!(names, ["LONGNA~1.TXT", "LONGNA~1.TXT"]);
 }
+
+/// S5, S6: the volume id, label and type string are present only behind the extended boot signature 0x29.
+#[test]
+fn label_and_type_string_need_the_extended_boot_signature() {
+    for (kind, count, signature_at) in [(K::F16, 5000, 38), (K::F32, 65_525, 66)] {
+        let mut img = Img::new(kind, count, 1);
+        img.src.patch(signature_at, &[0]);
+        let vol = Volume::open(img.src).unwrap();
+        assert_eq!(vol.info().volume_id, None);
+        assert_eq!(vol.info().volume_label, [b' '; 11]);
+        assert_eq!(vol.info().fs_type, [b' '; 8]);
+    }
+}
