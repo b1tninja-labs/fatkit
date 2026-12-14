@@ -1056,3 +1056,26 @@ fn a_failed_extract_leaves_no_partial_file_and_says_what_is_left() {
     assert!(message.contains("incomplete"), "{message}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn an_extract_error_cannot_drive_the_terminal() {
+    let mut v = broken_chain_volume();
+    let root = 3 * BPS;
+    // a long name with an escape sequence over the file whose chain is broken
+    let alias = b"EVIL    TXT";
+    let mut entry = short(alias, 0x20, 2, 600);
+    for b in &mut v[root..root + 6 * 32] {
+        *b = 0;
+    }
+    v[root..root + 32].copy_from_slice(&long_entry("\u{1b}[2J.txt", alias));
+    entry[11] = 0x20;
+    v[root + 32..root + 64].copy_from_slice(&entry);
+    let img = image_of("escape", &v);
+    let dir = scratch("escape");
+    let out = run(&["extract", img.path(), "/", dir.to_str().unwrap()]);
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{message}");
+    assert!(message.contains("[2J.txt"), "{message:?}");
+    assert!(!message.contains('\u{1b}'), "{message:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

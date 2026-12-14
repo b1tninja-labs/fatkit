@@ -121,11 +121,11 @@ fn copy_data<S: ByteSource>(
     let mut offset = 0u64;
     let mut reader = vol
         .file_reader(entry)
-        .map_err(|e| format!("{}: {e}", entry.name()))?;
+        .map_err(|e| format!("{}: {e}", render::printable(&entry.name())))?;
     loop {
         let n = reader
             .read(&mut buf)
-            .map_err(|e| format!("{}: {e}", entry.name()))?;
+            .map_err(|e| format!("{}: {e}", render::printable(&entry.name())))?;
         if n == 0 {
             break;
         }
