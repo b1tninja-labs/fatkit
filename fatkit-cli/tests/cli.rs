@@ -1172,3 +1172,40 @@ fn an_argument_that_is_not_unicode_is_refused() {
     assert_eq!(out.status.code(), Some(1), "{out:?}");
     assert!(String::from_utf8_lossy(&out.stderr).contains("Unicode"));
 }
+
+/// A link that leads nowhere is still something at the destination: it is refused and not written through.
+#[test]
+fn extract_refuses_a_dangling_link_as_destination() {
+    let img = Img::new("dangling");
+    let target = scratch("dangling-target");
+    let link = scratch("dangling-link");
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir(&link);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    // a junction needs no privilege, unlike a symbolic link
+    #[cfg(windows)]
+    assert!(
+        Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([&link, &target])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    for source in ["hello.txt", "/"] {
+        let out = run(&["extract", img.path(), source, link.to_str().unwrap()]);
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{source}: {message}");
+        assert!(
+            message.contains("already exists; extract never overwrites"),
+            "{source}: {message}"
+        );
+        assert!(!target.exists(), "{source}: written through the link");
+    }
+    // a junction is removed as a directory, a Unix link as a file
+    std::fs::remove_dir(&link)
+        .or_else(|_| std::fs::remove_file(&link))
+        .unwrap();
+}

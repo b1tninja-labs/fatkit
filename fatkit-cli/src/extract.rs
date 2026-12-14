@@ -177,7 +177,8 @@ pub fn extract<S: ByteSource>(
     dest: &Path,
     max_bytes: u64,
 ) -> Result<Summary, String> {
-    if dest.exists() {
+    // not `exists`, which follows links: a dangling one is something at the destination too
+    if dest.symlink_metadata().is_ok() {
         return Err(format!(
             "{}: already exists; extract never overwrites",
             dest.display()
