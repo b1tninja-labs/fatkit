@@ -1,6 +1,6 @@
 [package]
 name = "fatkit"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
 description = "Read-only, sans-I/O FAT12/FAT16/FAT32 volume reader: list directories, resolve long names and read files from a volume you supply as bytes."

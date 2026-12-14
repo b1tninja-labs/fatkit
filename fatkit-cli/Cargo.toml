@@ -1,6 +1,6 @@
 [package]
 name = "fatkit-cli"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 rust-version = "1.85"
 description = "Read-only command-line tool for FAT12/16/32 volume images: info, ls, stat, cat and extract, with JSON output."
@@ -13,7 +13,7 @@ categories = ["command-line-utilities", "filesystem"]
 include = ["src/**", "tests/**", "README.md"]
 
 [dependencies]
-fatkit = { version = "0.1.0", path = ".." }
+fatkit = { version = "0.1.1", path = ".." }
 diskkit = "0.1"
 vhdkit = "0.1"
 

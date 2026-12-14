@@ -1,7 +1,23 @@
 # Changelog
 
-## Unreleased
+## Unreleased (0.1.1)
 
+Fixed:
+
+- the active FAT of a FAT32 volume with mirroring off was ignored, so such a volume could return the wrong data;
+  `Geometry::fat_offset` now points at the active FAT;
+- a tree walk over directories that share clusters could do unbounded work; directory slots are now limited to what
+  the volume can hold;
+- name lookup: outer spaces and trailing periods are ignored (an exact match wins), Greek final sigma matches, and an
+  exact name wins over a `_` stand-in;
+- a long-name entry with a non-zero type byte was read as name text;
+- the volume label and type string were returned without the 0x29 signature;
+- lower-case bytes in a short name were not flagged;
+- `fatkit-cli extract` wrote a short file without saying so when the size field exceeds the chain.
+
+Added:
+
+- `FileReader` and `Volume::file_reader` (reading a file in order walks its chain once), `Volume::fat_media_matches`;
 - `fatkit-cli`: `partitions <image>` and `--partition N` open a partition of a raw GPT or MBR disk image or of a
   VHDX. New dependencies of the tool only: `diskkit` 0.1 and `vhdkit` 0.1 (Apache-2.0).
 

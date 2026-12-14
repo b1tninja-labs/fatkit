@@ -73,7 +73,7 @@ broken once, except `fat.spec.source` (see "Where the specification came from").
   `FSInfo` hints;
 - FAT entries and chains with cycle detection that needs no memory proportional to the chain;
 - directory entries, short and long names (checksum-validated), dates and times, a tree walk, path resolution, and
-  file reads at any offset;
+  file reads at any offset, and a `FileReader` for reading in order;
 - hostile input: caps on directory size, depth, path length and walk length, and a counting-allocator probe
   (`fatkit-allocprobe`, a separate crate that holds the only `unsafe`) showing no allocation is sized by an image field.
 

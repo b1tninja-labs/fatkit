@@ -13,6 +13,8 @@ use fatkit::dir::Entry;
 use fatkit::dirent::ShortClass;
 use fatkit::volume::{DirRef, Volume};
 
+use crate::render;
+
 /// The most entries one extraction handles (policy).
 pub const MAX_EXTRACT_ENTRIES: u64 = 100_000;
 
@@ -71,9 +73,12 @@ fn copy_file<S: ByteSource>(vol: &Volume<S>, entry: &Entry, dest: &Path) -> Resu
         })?;
     let mut buf = vec![0u8; 64 * 1024];
     let mut offset = 0u64;
+    let mut reader = vol
+        .file_reader(entry)
+        .map_err(|e| format!("{}: {e}", entry.name()))?;
     loop {
-        let n = vol
-            .read_file(entry, offset, &mut buf)
+        let n = reader
+            .read(&mut buf)
             .map_err(|e| format!("{}: {e}", entry.name()))?;
         if n == 0 {
             break;
@@ -81,6 +86,12 @@ fn copy_file<S: ByteSource>(vol: &Volume<S>, entry: &Entry, dest: &Path) -> Resu
         out.write_all(&buf[..n])
             .map_err(|e| format!("{}: {e}", dest.display()))?;
         offset += n as u64;
+    }
+    if offset < u64::from(entry.size()) {
+        eprintln!(
+            "fatkit-cli: {}: the size field claims more than the cluster chain holds; the copy is cut short",
+            render::printable(&entry.name())
+        );
     }
     Ok(offset)
 }

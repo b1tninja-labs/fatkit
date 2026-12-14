@@ -315,16 +315,15 @@ fn cat(vol: &Volume<Window>, a: &Args, path: &str) -> Result<(), String> {
     }
     let mut out = std::io::stdout().lock();
     let mut buf = vec![0u8; 64 * 1024];
-    let mut offset = 0u64;
+    let mut reader = vol
+        .file_reader(&entry)
+        .map_err(|e| format!("{path}: {e}"))?;
     loop {
-        let n = vol
-            .read_file(&entry, offset, &mut buf)
-            .map_err(|e| format!("{path}: {e}"))?;
+        let n = reader.read(&mut buf).map_err(|e| format!("{path}: {e}"))?;
         if n == 0 {
             break;
         }
         out.write_all(&buf[..n]).map_err(|e| e.to_string())?;
-        offset += n as u64;
     }
     out.flush().map_err(|e| e.to_string())
 }
