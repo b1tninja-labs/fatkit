@@ -2,7 +2,7 @@
 #![allow(clippy::cast_possible_truncation)]
 
 mod common;
-use common::img::Img;
+use common::img::{Img, lfn_entries};
 use common::{K, Sparse};
 use fatkit::volume::Volume;
 use fatkit::{ByteSource, Error};
@@ -88,4 +88,29 @@ fn active_fat_is_the_one_read_when_mirroring_is_off() {
     let mut buf = [0u8; 1024];
     assert_eq!(vol.read_file(&entry, 0, &mut buf).unwrap(), 1024);
     assert_eq!(&buf[512..519], b"current");
+}
+
+/// S24: a `LDIR_Type` of zero marks a part of a long name; other values are reserved for other kinds of
+/// entry. S30: a non-zero value is not an error. So such an entry is skipped over, never read as name text.
+#[test]
+fn long_entry_with_a_nonzero_type_is_not_name_text() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    let sn = *b"LONGNA~1TXT";
+    let mut typed = lfn_entries("not a name.txt", &sn);
+    typed[0][12] = 1;
+    let mut root = typed.clone();
+    root.push(img.short(&sn, 0x20, 0, 0));
+    // One inside a set breaks it: the parts of a set are contiguous (S25).
+    let mut set = lfn_entries("a name long enough for two entries", &sn);
+    set.insert(1, typed[1]);
+    root.extend(set);
+    root.push(img.short(&sn, 0x20, 0, 0));
+    img.put_root(&root);
+    let vol = Volume::open(img.src).unwrap();
+    let names: Vec<String> = vol
+        .read_dir(vol.root())
+        .unwrap()
+        .map(|e| e.unwrap().name())
+        .collect();
+    assert_eq!(names, ["LONGNA~1.TXT", "LONGNA~1.TXT"]);
 }

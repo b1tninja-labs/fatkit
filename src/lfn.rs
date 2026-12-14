@@ -140,7 +140,8 @@ impl LongName {
 /// Why a set of long entries was discarded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Discard {
-    /// A part with a bad ordinal (zero, a flag outside 0x40, a repeated or extra part after ordinal 1) (S25).
+    /// A part with a bad ordinal (zero, a flag outside 0x40, a repeated or extra part after ordinal 1) (S25), or a
+    /// set interrupted by a long entry of another type (S24).
     Damaged,
     /// A part whose ordinal is not the one that should follow (a gap, a repeat or a swap) (S25).
     OutOfOrder,
@@ -224,6 +225,14 @@ impl Assembler {
     }
 
     fn feed_part(&mut self, part: &LongEntry) {
+        // S24: only type 0 is a part of a name. Any other entry is no error (S30) and gives no text, but it
+        // does come between the parts of an open set, which must be contiguous (S25).
+        if part.kind != 0 {
+            if matches!(self.state, State::Collecting | State::Complete) {
+                self.discard(Discard::Damaged);
+            }
+            return;
+        }
         if part.is_last() {
             // A first part opens a new set; whatever was open never reached its short entry.
             match self.state {
