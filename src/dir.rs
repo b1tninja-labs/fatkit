@@ -3,8 +3,8 @@
 //!
 //! Layout facts are `docs/sources.md` S19 to S22, S25 to S31. The caps below are this crate's
 //! policy except [`MAX_DIR_BYTES`], which S31 fixes. Names are compared case-insensitively over
-//! the long and the short name (S29); the comparison is Unicode lower-casing of the lossy
-//! decoding, a policy choice (D-F5).
+//! the long and the short name (S29); the comparison is Unicode lower-casing, character by
+//! character, of the lossy decoding, a policy choice (D-F5).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -98,21 +98,55 @@ impl Entry {
         decode_timestamp(self.short.wrt_date, self.short.wrt_time, 0)
     }
 
-    fn matches(&self, wanted: &str) -> bool {
+    /// How well the entry answers to `wanted`, `None` when it does not.
+    fn matches(&self, wanted: &str) -> Option<Match> {
         if !matches!(self.class(), ShortClass::File | ShortClass::Directory) {
-            return false;
+            return None;
         }
-        let wanted = wanted.to_lowercase();
-        if let Some(long) = &self.long {
-            if long.to_string_lossy().to_lowercase() == wanted {
-                return true;
-            }
+        let long = self.long.as_ref().map(LongName::to_string_lossy);
+        let long = long.as_deref();
+        let short = ShortName::from_raw(&self.short.name).to_ascii_lossy();
+        if long.is_some_and(|l| same_name(l, wanted)) {
+            return Some(Match::Exact);
         }
-        ShortName::from_raw(&self.short.name)
-            .to_ascii_lossy()
-            .to_lowercase()
-            == wanted
+        if same_name(&short, wanted) {
+            // A `_` standing in for an OEM byte is not the name on the volume.
+            return Some(if self.short.name.is_ascii() {
+                Match::Exact
+            } else {
+                Match::Unmapped
+            });
+        }
+        // S28: outer spaces and trailing periods are ignored.
+        let wanted = trim_name(wanted);
+        let trimmed = !wanted.is_empty()
+            && (long.is_some_and(|l| same_name(trim_name(l), wanted))
+                || same_name(trim_name(&short), wanted));
+        trimmed.then_some(Match::Trimmed)
     }
+}
+
+/// How a name matched, best first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Match {
+    Exact,
+    Unmapped,
+    Trimmed,
+}
+
+/// Case-insensitive equality (S29), folding one character at a time so that nothing depends on the
+/// neighbours, with the word-final sigma taken as a sigma.
+fn same_name(a: &str, b: &str) -> bool {
+    fn folded(name: &str) -> impl Iterator<Item = char> {
+        name.chars()
+            .flat_map(char::to_lowercase)
+            .map(|c| if c == 'ς' { 'σ' } else { c })
+    }
+    folded(a).eq(folded(b))
+}
+
+fn trim_name(name: &str) -> &str {
+    name.trim_start_matches(' ').trim_end_matches([' ', '.'])
 }
 
 enum Place<'a, S: ByteSource> {
@@ -285,19 +319,29 @@ impl<S: ByteSource> Volume<S> {
         })
     }
 
-    /// Find `name` in `dir` (case-insensitive over the long and the short name, S29).
+    /// Find `name` in `dir` (case-insensitive over the long and the short name, S29). Leading spaces and
+    /// trailing spaces and periods are ignored (S28) when no entry matches the name as given.
     ///
     /// # Errors
     ///
     /// Any error of [`Volume::read_dir`] or of the walk over the directory.
     pub fn lookup(&self, dir: DirRef, name: &str) -> Result<Option<Entry>, Error> {
+        let mut best: Option<(Match, Entry)> = None;
         for item in self.read_dir(dir)? {
-            let e = item?;
-            if e.matches(name) {
-                return Ok(Some(e));
+            let e = match item {
+                Ok(e) => e,
+                // A weaker match already found stands, whatever is wrong further on.
+                Err(err) => return best.map_or(Err(err), |(_, e)| Ok(Some(e))),
+            };
+            match e.matches(name) {
+                Some(Match::Exact) => return Ok(Some(e)),
+                Some(rank) if best.as_ref().is_none_or(|(held, _)| rank < *held) => {
+                    best = Some((rank, e));
+                }
+                _ => {}
             }
         }
-        Ok(None)
+        Ok(best.map(|(_, e)| e))
     }
 
     /// Resolve a path from the root. Components are separated by `/` or `\`; empty and `.` components are
@@ -338,7 +382,9 @@ impl<S: ByteSource> Volume<S> {
 
     /// Walk the whole tree depth first, calling `f` for each entry (volume labels and invalid entries are
     /// skipped). A directory that is already on the current path is a cycle ([`Error::Corrupt`]); nesting over
-    /// [`MAX_DEPTH`] or more than [`MAX_WALK_ENTRIES`] entries is [`Error::Limit`].
+    /// [`MAX_DEPTH`] or more than [`MAX_WALK_ENTRIES`] entries is [`Error::Limit`]. A walk also reads no more
+    /// directory slots, free ones included, than the volume has room for: past that, directories must be
+    /// sharing clusters, which is [`Error::Corrupt`].
     ///
     /// # Errors
     ///
@@ -378,7 +424,14 @@ impl<S: ByteSource> Volume<S> {
         } else {
             dir.cluster
         });
-        let mut budget = budget;
+        let geo = self.geometry();
+        // Directories that share no cluster hold, between them, no more slots than the volume has room for.
+        let slots = (u64::from(geo.cluster_count) * geo.cluster_bytes() + geo.root_dir_bytes)
+            / ENTRY_SIZE as u64;
+        let mut budget = Budget {
+            entries: budget,
+            slots,
+        };
         self.walk_dir(dir, &mut path, &mut budget, f)
     }
 
@@ -386,15 +439,28 @@ impl<S: ByteSource> Volume<S> {
         &self,
         dir: DirRef,
         path: &mut Vec<u32>,
-        budget: &mut u64,
+        budget: &mut Budget,
         f: &mut dyn FnMut(&WalkItem<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        for item in self.read_dir(dir)? {
+        let mut entries = self.read_dir(dir)?;
+        let mut charged = 0;
+        loop {
+            let item = entries.next();
+            // Skipped slots (free, long-name parts, labels) cost a read like any other.
+            budget.slots = budget
+                .slots
+                .checked_sub(entries.slot - charged)
+                .ok_or(Error::Corrupt("directories share clusters"))?;
+            charged = entries.slot;
+            let Some(item) = item else {
+                return Ok(());
+            };
             let entry = item?;
             if !matches!(entry.class(), ShortClass::File | ShortClass::Directory) {
                 continue;
             }
-            *budget = budget
+            budget.entries = budget
+                .entries
                 .checked_sub(1)
                 .ok_or(Error::Limit("entries walked"))?;
             f(&WalkItem {
@@ -414,6 +480,11 @@ impl<S: ByteSource> Volume<S> {
                 path.pop();
             }
         }
-        Ok(())
     }
+}
+
+/// What is left of a walk's work budgets.
+struct Budget {
+    entries: u64,
+    slots: u64,
 }

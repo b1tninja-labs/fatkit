@@ -20,9 +20,11 @@ pub struct Parsed {
     pub media: u8,
     /// The volume serial number, when the extended boot signature is 0x29 (S5, S6).
     pub volume_id: Option<u32>,
-    /// The 11-byte volume label field of the boot sector (display only).
+    /// The 11-byte volume label field of the boot sector (display only); all spaces when the extended boot
+    /// signature is not 0x29, since the field is then not there (S5, S6).
     pub volume_label: [u8; 11],
-    /// The 8-byte file-system type string (display only: it decides nothing, S5, S11).
+    /// The 8-byte file-system type string (display only: it decides nothing, S5, S11); all spaces when the
+    /// extended boot signature is not 0x29.
     pub fs_type: [u8; 8],
     /// FAT32 only: sector of the backup boot record, `None` when the field is 0 (S7).
     pub backup_boot_sector: Option<u32>,
@@ -167,15 +169,15 @@ fn tail_fat1216(sec: &[u8], c: &Common) -> Result<Tail, Error> {
             "FAT size field does not match the volume kind",
         ));
     }
-    let boot_sig = u8_at(sec, 38)?;
+    let ext = extended_fields(sec, 38)?;
     Ok(Tail {
         root_cluster: 0,
         fsinfo_sector: 0,
         active_fat: None,
         backup_boot_sector: None,
-        volume_id: (boot_sig == 0x29).then(|| u32_at(sec, 39)).transpose()?,
-        volume_label: take::<11>(sec, 43)?,
-        fs_type: take::<8>(sec, 54)?,
+        volume_id: ext.volume_id,
+        volume_label: ext.volume_label,
+        fs_type: ext.fs_type,
     })
 }
 
@@ -218,15 +220,37 @@ fn tail_fat32(sec: &[u8], c: &Common) -> Result<Tail, Error> {
         }
         backup_boot_sector = Some(backup);
     }
-    let boot_sig = u8_at(sec, 66)?;
+    let ext = extended_fields(sec, 66)?;
     Ok(Tail {
         root_cluster,
         fsinfo_sector,
         active_fat,
         backup_boot_sector,
-        volume_id: (boot_sig == 0x29).then(|| u32_at(sec, 67)).transpose()?,
-        volume_label: take::<11>(sec, 71)?,
-        fs_type: take::<8>(sec, 82)?,
+        volume_id: ext.volume_id,
+        volume_label: ext.volume_label,
+        fs_type: ext.fs_type,
+    })
+}
+
+/// The volume id, label and type string that follow the extended boot signature at `signature_at` (S5, S6).
+struct Extended {
+    volume_id: Option<u32>,
+    volume_label: [u8; 11],
+    fs_type: [u8; 8],
+}
+
+fn extended_fields(sec: &[u8], signature_at: usize) -> Result<Extended, Error> {
+    if u8_at(sec, signature_at)? != 0x29 {
+        return Ok(Extended {
+            volume_id: None,
+            volume_label: [b' '; 11],
+            fs_type: [b' '; 8],
+        });
+    }
+    Ok(Extended {
+        volume_id: Some(u32_at(sec, signature_at + 1)?),
+        volume_label: take::<11>(sec, signature_at + 5)?,
+        fs_type: take::<8>(sec, signature_at + 16)?,
     })
 }
 
@@ -256,8 +280,10 @@ fn build_geometry(
     if fat_bytes < needed {
         return Err(Error::Invalid("FAT too small for the cluster count"));
     }
-    let fat_offset = u64::from(c.rsvd) * u64::from(bps);
-    let root_dir_offset = fat_offset + u64::from(c.num_fats) * fat_bytes;
+    let first_fat = u64::from(c.rsvd) * u64::from(bps);
+    // S7: with mirroring off only the active FAT is current. It is checked to be below the FAT count.
+    let fat_offset = first_fat + u64::from(tail.active_fat.unwrap_or(0)) * fat_bytes;
+    let root_dir_offset = first_fat + u64::from(c.num_fats) * fat_bytes;
     let data_offset = root_dir_offset + root_dir_sectors * u64::from(bps);
     Ok(Geometry {
         kind,

@@ -134,12 +134,15 @@ fn entry_bad_first_cluster_word_refused() {
     let e = LongEntry::parse(&raw).unwrap();
     assert!(!e.first_cluster_is_zero());
     assert_eq!(e.first_cluster_lo, 1);
-    // S30: reserved fields are not errors, so a non-zero word or type is reported but the set still assembles.
-    let mut set = set("abc", SHORT);
-    set[0][26] = 1;
-    set[0][12] = 9;
+    // S30: the word is not an error, so it is reported and the set still assembles.
+    let mut parts = set("abc", SHORT);
+    parts[0][26] = 1;
     let mut a = Assembler::new();
-    assert!(run(&mut a, &set).is_some());
+    assert!(run(&mut a, &parts).is_some());
+    // S24: a non-zero type is no error either, but the entry is then not a part of a name.
+    parts[0][12] = 9;
+    let mut a = Assembler::new();
+    assert!(run(&mut a, &parts).is_none());
 }
 
 /// Hand computation of S26 for `FOO     BAR` = 46 4F 4F 20 20 20 20 20 42 41 52.
