@@ -1,17 +1,21 @@
-//! `fatkit-cli`: look inside a raw FAT12, FAT16 or FAT32 volume image without mounting it. Read-only: the image is
-//! opened for reading and nothing in it is ever changed. See `README.md` for the plan and what exists.
+//! `fatkit-cli`: look inside a FAT12, FAT16 or FAT32 volume image without mounting it: a raw volume, or a partition of
+//! a raw disk image or VHDX. Read-only: the image is opened for reading and nothing in it is ever changed. See
+//! `README.md` for the plan and what exists.
 
 mod args;
+mod disk;
 mod extract;
+mod partitions;
 mod render;
 mod window;
 
-use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
 
 use args::{Args, DEFAULT_MAX_BYTES, USAGE};
+use disk::Disk;
+use diskkit::source::{ByteSource as _, Slice};
 use fatkit::chain::chain_len;
 use fatkit::dir::Entry;
 use fatkit::volume::{DirRef, Volume};
@@ -32,24 +36,53 @@ fn main() -> ExitCode {
 }
 
 fn open(a: &Args, image: &str) -> Result<Volume<Window>, String> {
-    let file = OpenOptions::new()
-        .read(true)
-        .open(image)
-        .map_err(|e| format!("{image}: {e}"))?;
-    let file_len = file.metadata().map_err(|e| format!("{image}: {e}"))?.len();
-    let available = file_len
-        .checked_sub(a.offset)
+    if let Some(number) = a.partition {
+        return open_partition(image, number);
+    }
+    let disk = Disk::raw(image)?;
+    let offset = a.offset.unwrap_or(0);
+    let available = disk
+        .len()
+        .checked_sub(offset)
         .ok_or("--offset is past the end of the image")?;
     let len = a.length.unwrap_or(available);
     if len > available {
         return Err("--length is past the end of the image".to_string());
     }
-    Volume::open(Window {
-        file,
-        offset: a.offset,
-        len,
-    })
-    .map_err(|e| format!("not a FAT volume: {e}"))
+    let window = Slice::new(disk, offset, len).map_err(|e| e.to_string())?;
+    Volume::open(Window(window)).map_err(|e| format!("not a FAT volume: {e}"))
+}
+
+fn open_partition(image: &str, number: usize) -> Result<Volume<Window>, String> {
+    let disk = Disk::detect(image)?;
+    let table = partitions::read(&disk).map_err(|e| format!("{image}: {e}"))?;
+    note(image, &table);
+    let range = partitions::select(&table, number)?;
+    let window = Slice::from_range(disk, range).map_err(|e| e.to_string())?;
+    Volume::open(Window(window)).map_err(|e| format!("partition {number}: not a FAT volume: {e}"))
+}
+
+fn note(image: &str, table: &partitions::Table) {
+    for n in &table.notes {
+        eprintln!("fatkit-cli: {image}: {n}");
+    }
+}
+
+fn list_partitions(a: &Args, image: &str) -> Result<(), String> {
+    if a.partition.is_some() || a.offset.is_some() || a.length.is_some() {
+        return Err(
+            "partitions reads the whole disk: no --partition, --offset or --length".to_string(),
+        );
+    }
+    let disk = Disk::detect(image)?;
+    let table = partitions::read(&disk).map_err(|e| format!("{image}: {e}"))?;
+    note(image, &table);
+    writeln!(
+        std::io::stdout().lock(),
+        "{}",
+        partitions::render(&table, a.json)
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn run(a: &Args) -> Result<(), String> {
@@ -58,6 +91,12 @@ fn run(a: &Args) -> Result<(), String> {
         return Err(USAGE.to_string());
     };
     let rest = &p[2..];
+    if cmd == "partitions" {
+        if !rest.is_empty() {
+            return Err(USAGE.to_string());
+        }
+        return list_partitions(a, image);
+    }
     let vol = open(a, image)?;
     match (cmd.as_str(), rest) {
         ("info", []) => {

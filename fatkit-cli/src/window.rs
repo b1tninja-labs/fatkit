@@ -1,54 +1,23 @@
-//! A window of a file as a byte source, read with positioned reads: the image is never loaded whole and is
-//! opened read-only.
+//! A window of a disk as the volume's byte source: the whole image, the `--offset`/`--length` range, or one
+//! partition. Reads are bounds-checked against the window by `diskkit`'s slice.
 
-use std::fs::File;
-
+use diskkit::source::{self, ByteSource as DiskSource, Slice};
 use fatkit::{ByteSource, Error};
 
-/// `len` bytes of `file` starting at `offset`.
-pub struct Window {
-    pub file: File,
-    pub offset: u64,
-    pub len: u64,
-}
+use crate::disk::Disk;
 
-impl ByteSource for Window {
+/// A window of `D`.
+pub struct Window<D: DiskSource = Disk>(pub Slice<D>);
+
+impl<D: DiskSource> ByteSource for Window<D> {
     fn len(&self) -> u64 {
-        self.len
+        DiskSource::len(&self.0)
     }
 
     fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), Error> {
-        let end = offset
-            .checked_add(buf.len() as u64)
-            .ok_or(Error::Truncated)?;
-        if end > self.len {
-            return Err(Error::Truncated);
-        }
-        let mut done = 0usize;
-        while done < buf.len() {
-            let at = self
-                .offset
-                .checked_add(offset)
-                .and_then(|o| o.checked_add(done as u64))
-                .ok_or(Error::Truncated)?;
-            let n = read_some(&self.file, &mut buf[done..], at)?;
-            if n == 0 {
-                return Err(Error::Truncated);
-            }
-            done += n;
-        }
-        Ok(())
+        self.0.read_at(offset, buf).map_err(|e| match e {
+            source::Error::OutOfRange { .. } => Error::Truncated,
+            source::Error::Source => Error::Source,
+        })
     }
-}
-
-#[cfg(windows)]
-fn read_some(file: &File, buf: &mut [u8], at: u64) -> Result<usize, Error> {
-    use std::os::windows::fs::FileExt;
-    file.seek_read(buf, at).map_err(|_| Error::Source)
-}
-
-#[cfg(unix)]
-fn read_some(file: &File, buf: &mut [u8], at: u64) -> Result<usize, Error> {
-    use std::os::unix::fs::FileExt;
-    file.read_at(buf, at).map_err(|_| Error::Source)
 }
