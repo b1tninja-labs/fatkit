@@ -150,7 +150,9 @@ fn entry_first_cluster_halves() {
     f[18..20].copy_from_slice(&0x3333u16.to_le_bytes());
     f[22..24].copy_from_slice(&0x4444u16.to_le_bytes());
     f[24..26].copy_from_slice(&0x5555u16.to_le_bytes());
+    f[12] = 0x18;
     let s = short(&f);
+    assert_eq!(s.nt_res, 0x18);
     assert_eq!(
         (
             s.crt_time_tenth,
@@ -546,4 +548,88 @@ fn walk_from_a_subdirectory_counts_depth_from_there_and_still_detects_cycles() {
         vol.walk_dir_with_budget(start, 100, &mut |_| Ok(())),
         Err(Error::Corrupt("directory cycle"))
     ));
+}
+
+#[test]
+fn entry_walk_stops_at_the_end_marker_and_skips_deleted_entries() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    let first = img.short(b"FIRST      ", 0x20, 0, 0);
+    let mut deleted = img.short(b"GONE       ", 0x20, 0, 0);
+    deleted[0] = 0xE5;
+    let second = img.short(b"SECOND     ", 0x20, 0, 0);
+    let mut end = [0u8; 32];
+    end[11] = ATTR_ARCHIVE;
+    let past = img.short(b"PAST       ", 0x20, 0, 0);
+    img.put_root(&[first, deleted, second, end, past]);
+    let vol = Volume::open(img.src).unwrap();
+    let names: Vec<String> = vol
+        .read_dir(vol.root())
+        .unwrap()
+        .map(|e| e.unwrap().name())
+        .collect();
+    assert_eq!(names, ["FIRST", "SECOND"]);
+}
+
+#[test]
+fn entry_a_listed_fat32_entry_joins_both_cluster_halves() {
+    let mut img = Img::new(K::F32, 70_000, 1);
+    let far = img.short(b"FAR        ", 0x20, 0x0001_0004, 0);
+    img.put_root(&[far]);
+    let vol = Volume::open(img.src).unwrap();
+    assert_eq!(
+        vol.resolve("far").unwrap().unwrap().first_cluster,
+        0x0001_0004
+    );
+}
+
+#[test]
+fn walk_lookup_ranks_full_matches_above_trimmed_ones() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    // Each wanted name is first answered by an entry that needs its trailing period ignored, and
+    // then by one that matches as it is: by its long name in another case, or by its short alias.
+    let mut root = lfn_entries("long name.", b"TRIM1      ");
+    root.push(img.short(b"TRIM1      ", 0x20, 0, 1));
+    root.extend(lfn_entries("LONG NAME", b"WHOLE1     "));
+    root.push(img.short(b"WHOLE1     ", 0x20, 0, 2));
+    root.extend(lfn_entries("alias.", b"TRIM2      "));
+    root.push(img.short(b"TRIM2      ", 0x20, 0, 3));
+    root.extend(lfn_entries("something else", b"ALIAS      "));
+    root.push(img.short(b"ALIAS      ", 0x20, 0, 4));
+    img.put_root(&root);
+    let vol = Volume::open(img.src).unwrap();
+    let size = |name: &str| vol.resolve(name).unwrap().unwrap().size();
+    assert_eq!(size("Long Name"), 2);
+    assert_eq!(size("alias"), 4);
+}
+
+#[test]
+fn walk_directory_entry_without_a_cluster_has_no_dir_ref() {
+    for cluster in [0, 1] {
+        let mut img = Img::new(K::F16, 5000, 1);
+        let d = img.short(b"ZERO       ", 0x10, cluster, 0);
+        img.put_root(&[d]);
+        let vol = Volume::open(img.src).unwrap();
+        let entry = vol.resolve("zero").unwrap().unwrap();
+        assert_eq!(
+            entry.dir_ref(),
+            Err(Error::Corrupt("directory without a first cluster"))
+        );
+    }
+}
+
+#[test]
+fn walk_lookup_keeps_a_match_found_before_a_broken_chain() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    let sub = img.short(b"SUB        ", 0x10, 3, 0);
+    img.put_root(&[sub]);
+    // One cluster, full, whose FAT entry is free: reading past it is an error.
+    let mut deleted = img.short(b"GONE       ", 0x20, 0, 0);
+    deleted[0] = 0xE5;
+    let mut entries = img.dot_entries(3, 0).to_vec();
+    entries.push(img.short(b"NAME       ", 0x20, 0, 7));
+    entries.resize(16, deleted);
+    img.put_dir(3, &entries);
+    let vol = Volume::open(img.src).unwrap();
+    assert_eq!(vol.resolve("sub/name.").unwrap().unwrap().size(), 7);
+    assert!(matches!(vol.resolve("sub/other"), Err(Error::Corrupt(_))));
 }

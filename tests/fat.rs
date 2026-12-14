@@ -285,3 +285,29 @@ fn volume_flags_fat16_fat32_and_fat12() {
     let img = image(&g12);
     assert_eq!(fat::volume_flags(&img[..], &g12), Ok(None));
 }
+
+#[test]
+fn entry_cluster_numbers_0_and_1_are_not_data_clusters() {
+    let g = geom(Kind::Fat16, 100, 1);
+    for (n, data) in [(0, false), (1, false), (2, true), (101, true), (102, false)] {
+        assert_eq!(g.is_data_cluster(n), data, "{n}");
+        assert_eq!(g.cluster_offset(n).is_ok(), data, "{n}");
+    }
+}
+
+#[test]
+fn entry_offsets_that_would_wrap_32_bits_are_outside_the_fat() {
+    // N * 2, N * 4 and N + N / 2 each come back to 0 in 32-bit arithmetic for these N.
+    for (kind, n) in [
+        (Kind::Fat12, 2_863_311_531_u32),
+        (Kind::Fat16, 1 << 31),
+        (Kind::Fat32, 1 << 30),
+    ] {
+        let g = geom(kind, u32::MAX, 1);
+        assert_eq!(
+            fat::entry_offset(&g, n),
+            Err(Error::Corrupt("fat entry outside the fat")),
+            "{kind:?}"
+        );
+    }
+}

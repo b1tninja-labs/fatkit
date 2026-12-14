@@ -76,3 +76,12 @@ fn sector_outside_reserved_area_refused() {
     f.fsinfo = 0xFFFF; // no FSInfo sector
     assert_eq!(bpb::parse(&f.source()).unwrap().geometry.fsinfo_sector, 0);
 }
+
+#[test]
+fn only_fat32_has_hints() {
+    // A FAT16 geometry never yields hints, whatever its FSInfo sector number says.
+    let (g, src) = vol();
+    let mut g16 = g;
+    g16.kind = fatkit::Kind::Fat16;
+    assert_eq!(fsinfo::read(&src, &g16).unwrap(), None);
+}

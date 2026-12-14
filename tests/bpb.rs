@@ -199,3 +199,178 @@ fn fat16_shape_with_a_32_bit_fat_size_is_refused() {
     src.patch(36, &sectors.to_le_bytes());
     assert!(matches!(bpb::parse(&src), Err(Error::Invalid(_))));
 }
+
+#[test]
+fn common_only_the_four_sector_sizes_are_accepted() {
+    // S3: the volume is consistent apart from the sector size, so nothing else can be what refuses it.
+    for bps in [
+        0u16, 128, 256, 512, 768, 1024, 1536, 2048, 4096, 8192, 32768,
+    ] {
+        let mut f = Fields::with_clusters(K::F16, 5000, 4);
+        f.bps = bps;
+        let len = f.total_sectors() * u64::from(bps.max(512));
+        let got = bpb::parse(&common::Sparse::new(len, f.sector()));
+        if matches!(bps, 512 | 1024 | 2048 | 4096) {
+            assert_eq!(got.unwrap().geometry.bytes_per_sector, u32::from(bps));
+        } else {
+            assert_eq!(got, Err(Error::Invalid("bytes per sector")), "{bps}");
+        }
+    }
+}
+
+#[test]
+fn common_only_f0_and_f8_to_ff_media_bytes_are_accepted() {
+    for media in 0..=u8::MAX {
+        let mut f = Fields::with_clusters(K::F16, 5000, 4);
+        f.media = media;
+        let got = bpb::parse(&f.source());
+        if media == 0xF0 || media >= 0xF8 {
+            assert_eq!(got.unwrap().media, media);
+        } else {
+            assert_eq!(got, Err(Error::Invalid("media byte")), "{media:#04x}");
+        }
+    }
+}
+
+#[test]
+fn fat32_each_size_field_is_checked() {
+    let base = || Fields::with_clusters(K::F32, 70000, 1);
+    let refused = |f: &Fields, what: &'static str| {
+        assert_eq!(
+            bpb::parse(&f.source()),
+            Err(Error::Invalid(what)),
+            "{what}: {f:?}"
+        );
+    };
+    // BPB_FATSz16 must be 0, even when it holds the right number.
+    let mut f = base();
+    f.fatsz16 = u16::try_from(f.fatsz32).unwrap();
+    refused(&f, "FAT32 size fields");
+    // BPB_TotSec16 must be 0. A count of 65,525 clusters cannot fit in 16 bits, so only the message
+    // tells this check from the later ones.
+    let mut f = base();
+    (f.rsvd, f.nfats, f.fatsz32, f.tot16) = (2, 1, 1, u16::MAX);
+    (f.fsinfo, f.bkboot) = (0, 0);
+    let mut src = f.source();
+    src.len = 1 << 30;
+    assert_eq!(bpb::parse(&src), Err(Error::Invalid("FAT32 size fields")));
+    // BPB_FATSz32 and BPB_TotSec32 must be non-zero.
+    let mut f = base();
+    f.fatsz32 = 0;
+    let mut src = f.source();
+    src.len = 1 << 30;
+    assert_eq!(bpb::parse(&src), Err(Error::Invalid("FAT size")));
+    let mut f = base();
+    f.tot32 = 0;
+    let mut src = f.source();
+    src.len = 1 << 30;
+    assert_eq!(bpb::parse(&src), Err(Error::Invalid("total sectors")));
+    // S7: the minor version counts as much as the major one.
+    for version in [0x0001, 0x0100, 0xFFFF] {
+        let mut f = base();
+        f.fsver = version;
+        assert_eq!(
+            bpb::parse(&f.source()),
+            Err(Error::Unsupported("FAT32 version")),
+            "{version:#06x}"
+        );
+    }
+}
+
+#[test]
+fn fat32_active_fat_uses_four_bits_and_must_exist() {
+    let mut f = Fields::with_clusters(K::F32, 70000, 1);
+    f.nfats = 16;
+    f.tot32 += 14 * f.fatsz32;
+    f.ext_flags = 0x0089; // bit 7, and FAT 9 in bits 0 to 3
+    assert_eq!(bpb::parse(&f.source()).unwrap().active_fat, Some(9));
+    f.ext_flags = 0xFF70; // only reserved bits: mirroring stays on (S7)
+    assert_eq!(bpb::parse(&f.source()).unwrap().active_fat, None);
+    let mut f = Fields::with_clusters(K::F32, 70000, 1);
+    f.ext_flags = 0x0082; // two FATs: number 2 is the first that does not exist
+    assert_eq!(
+        bpb::parse(&f.source()),
+        Err(Error::Invalid("active FAT number"))
+    );
+}
+
+#[test]
+fn fat32_reserved_area_sectors_are_range_checked() {
+    let base = || Fields::with_clusters(K::F32, 70000, 1); // 32 reserved sectors
+    for (bkboot, want) in [(31, Some(31)), (0, None), (0xFFFF, None)] {
+        let mut f = base();
+        f.bkboot = bkboot;
+        assert_eq!(
+            bpb::parse(&f.source()).unwrap().backup_boot_sector,
+            want,
+            "{bkboot}"
+        );
+    }
+    for bkboot in [32, 33, 0xFFFE] {
+        let mut f = base();
+        f.bkboot = bkboot;
+        assert_eq!(
+            bpb::parse(&f.source()),
+            Err(Error::Invalid("backup boot sector")),
+            "{bkboot}"
+        );
+    }
+    for root_clus in [0, 1, 70002, u32::MAX] {
+        let mut f = base();
+        f.root_clus = root_clus;
+        assert_eq!(
+            bpb::parse(&f.source()),
+            Err(Error::Invalid("root cluster")),
+            "{root_clus}"
+        );
+    }
+}
+
+#[test]
+fn validate_fat_must_hold_the_last_entry_of_each_kind() {
+    // S16: entries 0 to count + 1. For each kind a FAT one sector short of that is refused, and a
+    // FAT that just holds it is accepted.
+    for (k, count) in [
+        (K::F12, 4000),
+        (K::F16, 5118), // 5120 entries are exactly 20 sectors
+        (K::F16, 5119), // one more entry needs a 21st
+        (K::F32, 70000),
+    ] {
+        let f = Fields::with_clusters(k, count, 1);
+        assert_eq!(
+            bpb::parse(&f.source()).unwrap().geometry.cluster_count,
+            count
+        );
+        let mut short = f.clone();
+        // Two FATs each lose a sector and so does the total, so the cluster count does not move.
+        if k == K::F32 {
+            short.fatsz32 -= 1;
+            short.tot32 -= 2;
+        } else {
+            short.fatsz16 -= 1;
+            short.tot16 -= 2;
+        }
+        assert_eq!(
+            bpb::parse(&short.source()),
+            Err(Error::Invalid("FAT too small for the cluster count")),
+            "{k:?} {count}"
+        );
+    }
+}
+
+#[test]
+fn fat32_display_fields_come_from_their_offsets() {
+    let f = Fields::with_clusters(K::F32, 70000, 1);
+    let p = bpb::parse(&f.source()).unwrap();
+    assert_eq!(p.volume_id, Some(0xDEAD_BEEF));
+    assert_eq!(&p.volume_label, b"NO NAME    ");
+    assert_eq!(&p.fs_type, b"FAT32   ");
+    // S5: a type string that lies changes nothing, on a FAT32 volume or on a smaller one that
+    // carries "FAT32" where a FAT32 boot sector would.
+    let mut src = f.source();
+    src.patch(82, b"FAT16   ");
+    assert_eq!(bpb::parse(&src).unwrap().geometry.kind, Kind::Fat32);
+    let mut src = Fields::with_clusters(K::F16, 5000, 4).source();
+    src.patch(82, b"FAT32   ");
+    assert_eq!(bpb::parse(&src).unwrap().geometry.kind, Kind::Fat16);
+}
