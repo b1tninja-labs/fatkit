@@ -30,6 +30,9 @@ options:  --offset N  --length N  (the volume inside a larger raw image)
 - **`extract` never overwrites**: the destination must not exist, files are created new, names from the volume are
   cleaned (path separators, control characters, trailing dots and spaces and Windows device names are replaced), and
   two names that clean to the same name stop the extraction with an error.
+- If an extraction fails part way, the file being written is removed and the message says the tree is incomplete.
+- A VHDX with no partition table is opened without `--partition`; `--offset` and `--length` address the image file's
+  own bytes.
 - Names printed for people have control characters escaped, so a hostile volume cannot drive the terminal.
 - Exit status is 0 on success and 1 on a usage error or a volume it refuses; it does not panic on hostile input.
 
@@ -39,7 +42,7 @@ options:  --offset N  --length N  (the volume inside a larger raw image)
 |---|---|
 | `info`, `ls` (with `-r`), `stat`, `cat`, `extract`; human and JSON output; output cap with explicit raise; long names | **Done and tested** (`ROADMAP.md`, rows `fat.cli.*`; unit tests, tests that run the binary on a hand-built volume, and an env-gated test that extracts the dosfstools-made FAT12/16/32 volumes and compares every file) |
 | Never panics on hostile input; bounded output and memory | **Done**: about 400 one-byte-damaged volumes through `ls -r --json` and `extract` exit 0 or 1 |
-| Open a partition of a VHDX or a partitioned disk image (`partitions`, `--partition N`) | **Done and tested** (`ROADMAP.md`, `fat.cli.image`); in the repository, not yet in a released version |
+| Open a partition of a VHDX or a partitioned disk image (`partitions`, `--partition N`) | **Done and tested** (`ROADMAP.md`, `fat.cli.image`); new in 0.1.1 |
 | Search by name (`find`), tree view, extraction of timestamps and attributes onto the extracted files | Not planned for the first release |
 | Writing, repair, format | Out of scope for this tool and for `fatkit` |
 

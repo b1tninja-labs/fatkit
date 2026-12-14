@@ -14,6 +14,10 @@ Fixed:
 - the volume label and type string were returned without the 0x29 signature;
 - lower-case bytes in a short name were not flagged;
 - `fatkit-cli extract` wrote a short file without saying so when the size field exceeds the chain.
+- `fatkit-cli`: `ls -r` and `extract` no longer use memory in proportion to every path; `extract` removes a partly
+  written file; closed output and arguments that are not Unicode no longer panic; names are escaped in extract errors
+  and C1 controls in JSON; a VHDX holding a bare volume opens; more Windows device names are prefixed; a dangling link
+  counts as an existing destination.
 
 Added:
 
