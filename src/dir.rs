@@ -338,7 +338,9 @@ impl<S: ByteSource> Volume<S> {
 
     /// Walk the whole tree depth first, calling `f` for each entry (volume labels and invalid entries are
     /// skipped). A directory that is already on the current path is a cycle ([`Error::Corrupt`]); nesting over
-    /// [`MAX_DEPTH`] or more than [`MAX_WALK_ENTRIES`] entries is [`Error::Limit`].
+    /// [`MAX_DEPTH`] or more than [`MAX_WALK_ENTRIES`] entries is [`Error::Limit`]. A walk also reads no more
+    /// directory slots, free ones included, than the volume has room for: past that, directories must be
+    /// sharing clusters, which is [`Error::Corrupt`].
     ///
     /// # Errors
     ///
@@ -378,7 +380,14 @@ impl<S: ByteSource> Volume<S> {
         } else {
             dir.cluster
         });
-        let mut budget = budget;
+        let geo = self.geometry();
+        // Directories that share no cluster hold, between them, no more slots than the volume has room for.
+        let slots = (u64::from(geo.cluster_count) * geo.cluster_bytes() + geo.root_dir_bytes)
+            / ENTRY_SIZE as u64;
+        let mut budget = Budget {
+            entries: budget,
+            slots,
+        };
         self.walk_dir(dir, &mut path, &mut budget, f)
     }
 
@@ -386,15 +395,28 @@ impl<S: ByteSource> Volume<S> {
         &self,
         dir: DirRef,
         path: &mut Vec<u32>,
-        budget: &mut u64,
+        budget: &mut Budget,
         f: &mut dyn FnMut(&WalkItem<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        for item in self.read_dir(dir)? {
+        let mut entries = self.read_dir(dir)?;
+        let mut charged = 0;
+        loop {
+            let item = entries.next();
+            // Skipped slots (free, long-name parts, labels) cost a read like any other.
+            budget.slots = budget
+                .slots
+                .checked_sub(entries.slot - charged)
+                .ok_or(Error::Corrupt("directories share clusters"))?;
+            charged = entries.slot;
+            let Some(item) = item else {
+                return Ok(());
+            };
             let entry = item?;
             if !matches!(entry.class(), ShortClass::File | ShortClass::Directory) {
                 continue;
             }
-            *budget = budget
+            budget.entries = budget
+                .entries
                 .checked_sub(1)
                 .ok_or(Error::Limit("entries walked"))?;
             f(&WalkItem {
@@ -414,6 +436,11 @@ impl<S: ByteSource> Volume<S> {
                 path.pop();
             }
         }
-        Ok(())
     }
+}
+
+/// What is left of a walk's work budgets.
+struct Budget {
+    entries: u64,
+    slots: u64,
 }
