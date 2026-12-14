@@ -198,3 +198,17 @@ fn a_listed_stand_in_name_can_be_looked_up() {
     let vol = Volume::open(img.src).unwrap();
     assert_eq!(vol.resolve("_.txt").unwrap().unwrap().size(), 1);
 }
+
+/// S15: the low byte of `FAT[0]` holds `BPB_Media`. Reported, never acted on.
+#[test]
+fn media_byte_in_fat0_is_compared_on_request() {
+    for (kind, count) in [(K::F12, 200), (K::F16, 5000), (K::F32, 65_525)] {
+        let img = Img::new(kind, count, 1);
+        let fat = img.fat_off;
+        let mut src = img.src;
+        let media = Volume::open(&src).unwrap().info().media;
+        assert!(Volume::open(&src).unwrap().fat_media_matches().unwrap());
+        src.patch(fat, &[media ^ 1]);
+        assert!(!Volume::open(&src).unwrap().fat_media_matches().unwrap());
+    }
+}

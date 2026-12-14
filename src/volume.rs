@@ -7,7 +7,7 @@
 
 use crate::bpb::{self, Parsed};
 use crate::fsinfo::{self, FsInfo};
-use crate::{ByteSource, Error, Geometry};
+use crate::{ByteSource, Error, Geometry, fat};
 
 /// A directory, named by where its entries live.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +61,17 @@ impl<S: ByteSource> Volume<S> {
     /// [`Error::Source`] when the source fails to deliver the sector.
     pub fn fsinfo(&self) -> Result<Option<FsInfo>, Error> {
         fsinfo::read(&self.src, &self.parsed.geometry)
+    }
+
+    /// Whether the low byte of `FAT[0]` equals `BPB_Media`, as it should (S15). A diagnostic only: the
+    /// reader never acts on it.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`fat::entry`] for cluster 0.
+    pub fn fat_media_matches(&self) -> Result<bool, Error> {
+        let entry = fat::entry(&self.src, &self.parsed.geometry, 0)?;
+        Ok(entry & 0xFF == u32::from(self.parsed.media))
     }
 
     /// The root directory: a fixed region on FAT12 and FAT16, a chain from `BPB_RootClus` on FAT32 (S19).

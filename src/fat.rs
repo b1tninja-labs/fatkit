@@ -104,8 +104,9 @@ pub fn entry<S: ByteSource + ?Sized>(
 
 /// The dirty-volume flags in `FAT[1]` (S15), or `None` on FAT12, which has none.
 ///
-/// A diagnostic only. The low byte of `FAT[0]` should equal the BPB media byte (S15), but
-/// [`Geometry`] does not carry the media byte, so that comparison is not made here.
+/// A diagnostic only. The comparison of `FAT[0]` with the media byte (S15) is
+/// [`Volume::fat_media_matches`](crate::volume::Volume::fat_media_matches), since [`Geometry`] does not
+/// carry the media byte.
 ///
 /// # Errors
 ///
