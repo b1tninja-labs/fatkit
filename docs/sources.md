@@ -4,14 +4,13 @@ Written 2026-12-04 (M0), revised the same day after the FAT specification was fe
 for this project; **not found** means a search found nothing; **unverified** means believed but no read text supports it.
 Nothing here quotes the specification beyond a field name or a number, and every number below was read, not recalled.
 
-**The headline.** The FAT specification is **not in the reference corpus** (`D:
-eference`, `openspecs`, `primarysource`
+**The headline.** The FAT specification is **not in the reference corpus** (`D:\reference`, `openspecs`, `primarysource`
 MCP), but on 2026-12-04 a subagent downloaded it from Microsoft's own site and extracted it to text, and this session
 read the extract in full: *Microsoft Extensible Firmware Initiative FAT32 File System Specification, "FAT: General
 Overview of On-Disk Format"*, Version 1.03, December 6, 2000 (`fatgen103.doc`, 222,720 bytes, sha256
 `b17d66c796d9cd3070adf4ccbc00add5a8b6b6f5491fe8ea949df778fce60172`, from
 `download.microsoft.com/download/1/6/1/161ba512-40e2-4cc9-843a-923143f3456c/fatgen103.doc`). The extract is
-`D:	emp\claudeinalatgen103.txt` (antiword, 1,117 lines; **temporary location, outside the repository, to be moved by
+`D:\temp\claude\final\fatgen103.txt` (antiword, 1,117 lines; **temporary location, outside the repository, to be moved by
 the owner**); it is not copied into this repository. So the layout facts below are **read from the primary source, from
 a copy that is not in the corpus**: cite them as "fatgen103, <heading>", and do not treat "in the corpus" as true until
 D-F1 is resolved. The `.doc` has no section numbers; headings are the anchor.
@@ -99,20 +98,24 @@ little-endian (S1). "Section" is the nearest heading in the document.
 | S21 | `DIR_Name[0]`: 0xE5 means the entry is free; 0x00 means free and **no allocated entries follow** (all later first bytes are 0 too); 0x05 means the real first character is 0xE5 (a Kanji lead byte). The name is 8 + 3 bytes, space (0x20) padded, with an implied dot; `DIR_Name[0]` may not be 0x20; lower case is not allowed. Illegal in any byte: values below 0x20 (except the 0x05 case) and 0x22, 0x2A, 0x2B, 0x2C, 0x2E, 0x2F, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F, 0x5B, 0x5C, 0x5D, 0x7C | DIR_Name[0] (L755-773) |
 | S22 | A directory has `DIR_FileSize` 0 and is sized by following its chain. A non-root directory begins with a `.` entry (name `.` and 10 spaces; first cluster = this directory) and a `..` entry (`..` and 9 spaces; first cluster = the parent, **0 if the parent is the root, even on FAT32**) | FAT Directory Structure (L799-813) |
 | S23 | Date word: bits 0-4 day (1 to 31), 5-8 month (1 to 12), 9-15 years since 1980 (0 to 127, so 1980 to 2107). Time word: bits 0-4 two-second count (0 to 29), 5-10 minutes (0 to 59), 11-15 hours (0 to 23); granularity 2 s. Only the write time and date are mandatory; unsupported ones are set to 0 on create and ignored | Date and Time Formats (L816-832) |
-| S24 | Long directory entry (32 bytes): `LDIR_Ord` 0/1, `LDIR_Name1` 1/10 (characters 1 to 5), `LDIR_Attr` 11/1 (must be `ATTR_LONG_NAME`), `LDIR_Type` 12/1 (0 for a long-name part; non-zero values reserved), `LDIR_Chksum` 13/1, `LDIR_Name2` 14/12 (characters 6 to 11), `LDIR_FstClusLO` 26/2 (must be 0), `LDIR_Name3` 28/4 (characters 12 to 13). So 13 UTF-16 code units per entry. `ATTR_LONG_NAME_MASK` is the OR of READ_ONLY, HIDDEN, SYSTEM, VOLUME_ID, DIRECTORY and ARCHIVE | FAT Long Directory Entries (L843-882) |
+| S24 | Long directory entry (32 bytes): `LDIR_Ord` 0/1, `LDIR_Name1` 1/10 (characters 1 to 5), `LDIR_Attr` 11/1 (must be `ATTR_LONG_NAME`), `LDIR_Type` 12/1 (0 for a long-name part; other values are reserved and imply other entry types, so such an entry is tolerated but is not name text), `LDIR_Chksum` 13/1, `LDIR_Name2` 14/12 (characters 6 to 11), `LDIR_FstClusLO` 26/2 (must be 0), `LDIR_Name3` 28/4 (characters 12 to 13). So 13 UTF-16 code units per entry. `ATTR_LONG_NAME_MASK` is the OR of READ_ONLY, HIDDEN, SYSTEM, VOLUME_ID, DIRECTORY and ARCHIVE | FAT Long Directory Entries (L843-882) |
 | S25 | A set of long entries immediately precedes, and is contiguous with, its short entry. `LDIR_Ord` of the first member is 1, the last member is `n OR 0x40` (`LAST_LONG_ENTRY`); the ordinals must run 1 to `n OR 0x40`, otherwise the entries are "damaged" and treated as orphans. The set must begin (in file order) with the entry having the 0x40 mask. `LDIR_Ord` is never 0xE5 or 0x00 | Organization and Association (L889-900) |
 | S26 | Every long entry carries an 8-bit checksum of the 11-byte short name (an 8-bit rotate right and add over the 11 bytes: `Sum = ((Sum & 1) ? 0x80 : 0) + (Sum >> 1) + byte`, starting from 0). If any entry's checksum disagrees with the short entry's computed one, the long entries are orphans | same (L902-927) |
 | S27 | A name that does not fill its last entry is NUL terminated and padded with 0xFFFF; a name that exactly fills n entries (a multiple of 13) has neither | Storage of a Long-Name (L935) |
 | S28 | Long names: up to 255 characters, not counting the NUL; total path up to 260 characters including the NUL; stored as UTF-16 code units ("UNICODE ... 16-bit characters"); case preserved; leading and trailing spaces ignored, trailing periods ignored; the characters `+ , ; = [ ]` are allowed in long but not short names. Short names are in the OEM code page of the system that wrote them, possibly double-byte; short path limit 80 including the NUL | Name Limits and Character Sets (L951-973) |
 | S29 | Names in a directory are unique across short and long names, searches are case-insensitive (including accented characters), and a character that cannot be mapped is returned as `_` without changing the disk | Name Matching (L978-984) |
 | S30 | Checks the text prescribes: an entry is an active long-name part when `(attr & ATTR_LONG_NAME_MASK) == ATTR_LONG_NAME` and the first byte is not 0xE5; otherwise a short entry is a file when `attr & (DIRECTORY | VOLUME_ID) == 0`, a directory when it equals DIRECTORY, a volume label when it equals VOLUME_ID, and **invalid** when both bits are set. Reserved fields must not be treated as errors if non-zero, and must be ignored. A non-zero `LDIR_Type` is not an error. The checksum validates the long entry; the "first cluster" field is currently zero | Validating The Contents of a Directory (L1075-1099) |
-| S31 | A file is at most 0xFFFFFFFF bytes; on FAT32 no cluster chain may be built that is 0x100000000 bytes or longer. **A directory may not exceed 65,536 * 32 = 2,097,152 bytes** (so at most 65,536 entries) | Other Notes (L1106-1113) |
+| S31 | A file is at most 0xFFFFFFFF bytes; on FAT32 no cluster chain may be built that is longer than 0x100000000 bytes (the last byte of a chain that long belongs to no file). **A directory may not exceed 65,536 * 32 = 2,097,152 bytes** (so at most 65,536 entries) | Other Notes (L1106-1113) |
 | S32 | A down-level system may rename only the short name, leaving the long name attached; the checksum is how that is detected. A down-level system may report a long entry as the volume label | Effect on Down Level (L1056-1064) |
 | S33 | The text tells formatters what to write (tables of sectors per cluster by disk size; `BPB_FATSz` arithmetic; the 512 MB FAT16/FAT32 default cutover; short-name generation with `~n`). **None of that is reading behaviour** and none of it is built here (read-only) | FAT Volume Initialization (L578-660), Naming Conventions (L989-1050) |
 | S34 | The text does not say: what a reader does with a free, bad or out-of-range entry in the middle of a chain, how to detect a cycle, what to do when `DIR_FileSize` and the chain disagree, how a FAT12/16 volume with a non-zero `DIR_FstClusHI` is read, or any bound on directory depth. Those are this crate's policy (`ROADMAP.md` "Hostile-input caps", D-F4) | none |
 
 None of F1 to F8 or S1 to S34 comes from memory. Where the text and a common belief differ, the text wins: the type string
 (S5, S11) and a size field are not authorities.
+
+On 2026-12-13 a second agent read the whole extract before reading this table and compared S1 to S34 and the
+constants in `src/` with it: no wrong number or offset; it corrected the operator in S31 and added the meaning of
+`LDIR_Type` to S24. It is still not a human check.
 
 ## Still unverified or not read
 
