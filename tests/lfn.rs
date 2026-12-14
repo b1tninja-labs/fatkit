@@ -363,3 +363,41 @@ fn assemble_unpaired_surrogate_lossy() {
     assert_eq!(got.units().len(), 4);
     assert_eq!(got.into_units().len(), 4);
 }
+
+#[test]
+fn checksum_is_taken_over_the_stored_bytes_of_an_escaped_name() {
+    // S21, S26: the name on disk starts with 0x05; the checksum is of that byte, not of 0xE5.
+    let stored = b"\x05AB     TXT";
+    let mut a = Assembler::new();
+    let got = run(&mut a, &set("escaped", stored)).expect("assembled");
+    assert_eq!(got.to_string_lossy(), "escaped");
+    assert_eq!(a.discarded(), 0);
+}
+
+#[test]
+fn assemble_a_set_missing_a_part_is_never_partly_used() {
+    let cs = lfn_checksum(SHORT);
+    let three = parts_for(&utf16("abcdefghijklmnopqrstuvwxyz012345"), cs); // ordinals 3, 2, 1
+    assert_eq!(three.len(), 3);
+    // Ordinal 1 where 2 is due, twice over, so that the count of parts is right.
+    let mut a = Assembler::new();
+    let entries = [three[0], three[2], three[2], short_entry(SHORT)];
+    assert!(run(&mut a, &entries).is_none());
+    assert_eq!(a.last_discard(), Some(Discard::OutOfOrder));
+    // A set that stops before ordinal 1, on an assembler whose buffer holds an earlier name.
+    let mut a = Assembler::new();
+    assert!(run(&mut a, &set("an earlier name, long enough", SHORT)).is_some());
+    assert!(run(&mut a, &[three[0], three[1], short_entry(SHORT)]).is_none());
+    assert_eq!(a.last_discard(), Some(Discard::CutShort));
+    // A part between ordinal 1 and the short entry: the short entry does not follow immediately.
+    let mut a = Assembler::new();
+    let entries = [three[0], three[1], three[2], three[2], short_entry(SHORT)];
+    assert!(run(&mut a, &entries).is_none());
+    assert_eq!(a.last_discard(), Some(Discard::Damaged));
+    // A set cut by the end of the directory is counted.
+    let mut a = Assembler::new();
+    assert!(run(&mut a, &three[..2]).is_none());
+    a.finish();
+    assert_eq!(a.discarded(), 1);
+    assert_eq!(a.last_discard(), Some(Discard::CutShort));
+}

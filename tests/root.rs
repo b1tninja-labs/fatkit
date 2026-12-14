@@ -107,3 +107,33 @@ fn root_cluster_out_of_range_refused() {
     assert!(items[..32].iter().all(Result::is_ok));
     assert!(matches!(items[32], Err(Error::Corrupt(_))));
 }
+
+#[test]
+fn fixed_root_region_is_rounded_up_to_whole_sectors() {
+    // S10: 500 entries are 31.25 sectors, so the data region starts 32 sectors after the root does.
+    let mut f = common::Fields::with_clusters(K::F16, 5000, 1);
+    f.root_ent = 500;
+    let vol = Volume::open(f.source()).unwrap();
+    let g = vol.geometry();
+    assert_eq!(g.root_dir_bytes, 500 * 32);
+    assert_eq!(g.data_offset - g.root_dir_offset, 32 * 512);
+    assert_eq!(g.cluster_count, 5000);
+}
+
+#[test]
+fn fat32_root_starts_at_the_cluster_the_bpb_names() {
+    let mut img = Img::new(K::F32, 65525, 1);
+    img.chain(&[5]);
+    let other = img.short(b"NOTROOT    ", 0x20, 0, 0);
+    img.put_root(&[other]); // cluster 2
+    let entry = img.short(b"INROOT     ", 0x20, 0, 0);
+    img.put_dir(5, &[entry]);
+    img.src.patch(44, &5u32.to_le_bytes()); // BPB_RootClus
+    let vol = Volume::open(img.src).unwrap();
+    let names: Vec<String> = vol
+        .read_dir(vol.root())
+        .unwrap()
+        .map(|e| e.unwrap().name())
+        .collect();
+    assert_eq!(names, ["INROOT"]);
+}

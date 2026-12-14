@@ -208,8 +208,10 @@ fn media_byte_in_fat0_is_compared_on_request() {
         let mut src = img.src;
         let media = Volume::open(&src).unwrap().info().media;
         assert!(Volume::open(&src).unwrap().fat_media_matches().unwrap());
-        src.patch(fat, &[media ^ 1]);
-        assert!(!Volume::open(&src).unwrap().fat_media_matches().unwrap());
+        for flip in [0x01, 0x80] {
+            src.patch(fat, &[media ^ flip]);
+            assert!(!Volume::open(&src).unwrap().fat_media_matches().unwrap());
+        }
     }
 }
 
@@ -285,5 +287,11 @@ fn a_reader_repeats_a_chain_error() {
     for _ in 0..3 {
         assert!(matches!(reader.read(&mut buf), Err(Error::Corrupt(_))));
         assert_eq!(reader.position(), 0);
+    }
+    // The same when the good clusters were read first, so that the reader already stands at the break.
+    assert_eq!(reader.read(&mut buf[..2 * 512]).unwrap(), 2 * 512);
+    for _ in 0..3 {
+        assert!(matches!(reader.read(&mut buf), Err(Error::Corrupt(_))));
+        assert_eq!(reader.position(), 2 * 512);
     }
 }

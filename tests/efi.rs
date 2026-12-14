@@ -31,9 +31,10 @@ fn boundary_no_efi_constants_in_src() {
         ["EFI System ", "Partition"].concat(),
     ];
     for (file, text) in sources() {
+        let text = text.to_ascii_lowercase();
         for needle in &needles {
             assert!(
-                !text.contains(needle.as_str()),
+                !text.contains(needle.to_ascii_lowercase().as_str()),
                 "{file} contains `{needle}`: EFI constants belong to diskkit and efikit (fat.efi.boundary)"
             );
         }

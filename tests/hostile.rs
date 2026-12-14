@@ -126,6 +126,17 @@ fn alloc_crafted_fields_error_without_allocating() {
     }
 }
 
+/// A well-formed `FSInfo` sector (S17) at sector 1, so that the sweep has one to damage.
+fn put_fsinfo(img: &mut Img) {
+    let mut sec = [0u8; 512];
+    sec[0..4].copy_from_slice(&0x4161_5252u32.to_le_bytes());
+    sec[484..488].copy_from_slice(&0x6141_7272u32.to_le_bytes());
+    sec[488..492].copy_from_slice(&10u32.to_le_bytes());
+    sec[492..496].copy_from_slice(&20u32.to_le_bytes());
+    sec[508..512].copy_from_slice(&0xAA55_0000u32.to_le_bytes());
+    img.src.patch(512, &sec);
+}
+
 #[test]
 fn truncate_truncation_and_bitflip_sweep_never_panics() {
     for k in [K::F12, K::F16, K::F32] {
@@ -155,18 +166,31 @@ fn truncate_truncation_and_bitflip_sweep_never_panics() {
                 exercise(&img.src);
             }
         }
-        // every byte of the boot sector, the start of the FAT, the root and the subdirectory,
-        // set to 0x00, 0x80 and 0xFF
+        // every byte of the boot sector, the FSInfo sector (FAT32), the first FAT sector, the root
+        // and the subdirectory (cluster 4), set to 0x00, 0x01, 0x7F, 0x80 and 0xFF
+        let fsinfo = if k == K::F32 { 512 } else { 0 };
         let regions = [
             (0u64, 512u64),
-            (base.fat_off, 64),
-            (base.root_off, 160),
-            (base.cluster_off(3), 160),
+            (512, fsinfo),
+            (base.fat_off, 512),
+            (
+                if k == K::F32 {
+                    base.cluster_off(2)
+                } else {
+                    base.root_off
+                },
+                160,
+            ),
+            (base.cluster_off(4), 160),
         ];
         for (start, n) in regions {
             for i in 0..n {
-                for v in [0x00u8, 0x80, 0xFF] {
+                // 0x01 makes a first cluster of 1; 0x7F makes a long-name ordinal past the set limit.
+                for v in [0x00u8, 0x01, 0x7F, 0x80, 0xFF] {
                     let mut img = tree(k);
+                    if k == K::F32 {
+                        put_fsinfo(&mut img);
+                    }
                     img.src.patch(start + i, &[v]);
                     exercise(&img.src);
                 }
@@ -191,7 +215,22 @@ fn noio_core_has_no_io_and_no_unsafe() {
         ["rand", "::"].concat(),
         ["unsa", "fe"].concat(),
     ];
+    // Without `std` there is no file, socket or clock to reach, however a path is spelled.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lib = std::fs::read_to_string(root.join("src/lib.rs")).unwrap();
+    assert!(lib.lines().any(|l| l.trim() == "#![no_std]"));
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    assert!(
+        manifest
+            .lines()
+            .any(|l| l.trim() == r#"unsafe_code = "forbid""#)
+    );
+    let std_crate = ["extern crate ", "std"].concat();
     for (file, text) in sources() {
+        assert!(
+            !text.contains(&std_crate),
+            "{file} links std (fat.hostile.noio)"
+        );
         for needle in &needles {
             assert!(
                 !text.contains(needle.as_str()),
