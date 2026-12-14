@@ -94,7 +94,7 @@ pub fn json_string(s: &str) -> String {
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || c == '\u{7f}' => {
+            c if c.is_control() => {
                 use std::fmt::Write as _;
                 let _ = write!(out, "\\u{:04x}", c as u32);
             }
@@ -178,6 +178,8 @@ mod tests {
         assert_eq!(json_string("t\tn\nr\r"), r#""t\tn\nr\r""#);
         assert_eq!(json_string("\u{1b}[31m"), r#""\u001b[31m""#);
         assert_eq!(json_string("\u{7f}"), r#""\u007f""#);
+        // the C1 controls may stand unescaped in JSON, but not on a terminal
+        assert_eq!(json_string("\u{9b}2J\u{85}"), r#""\u009b2J\u0085""#);
         assert_eq!(json_string("café 日本"), "\"café 日本\"");
     }
 

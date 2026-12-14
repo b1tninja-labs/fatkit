@@ -98,7 +98,7 @@ impl Disk {
             ));
         }
         if image.log_replayed() {
-            eprintln!(
+            warn!(
                 "fatkit-cli: {path}: the VHDX log was replayed in memory; the file was not changed"
             );
         }

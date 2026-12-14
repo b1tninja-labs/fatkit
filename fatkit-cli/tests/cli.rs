@@ -9,7 +9,7 @@
 #![allow(clippy::cast_possible_truncation)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use diskkit::Guid;
 use diskkit::crc::crc32;
@@ -854,7 +854,7 @@ fn image_open_a_partition_of_a_vhdx() {
             bytes,
             "the image is not written"
         );
-        // --offset and --length still address the file itself, not the virtual disk
+        // without --partition the volume is the whole virtual disk, which here holds a partition table
         refused(&["info", p], "not a FAT volume");
     }
 }
@@ -1028,4 +1028,342 @@ fn image_open_partitions_of_qemu_made_images() {
         }
         eprintln!("{p}: partitions {first} and {second} read");
     }
+}
+
+/// `tiny_volume` with `HELLO.TXT` claiming 600 bytes while the FAT entry of its only cluster says "free": the first
+/// cluster reads, and following the chain then fails.
+fn broken_chain_volume() -> Vec<u8> {
+    let mut v = tiny_volume();
+    v[3 * BPS + 28..3 * BPS + 32].copy_from_slice(&600u32.to_le_bytes());
+    set_fat12(&mut v, 2, 0);
+    v
+}
+
+#[test]
+fn a_failed_extract_leaves_no_partial_file_and_says_what_is_left() {
+    let img = image_of("partial", &broken_chain_volume());
+    let file = scratch("partial-file");
+    let out = run(&["extract", img.path(), "hello.txt", file.to_str().unwrap()]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(!file.exists(), "a partial file looks like a good one");
+
+    // in a tree, what was extracted before the failure stays, and the message says so
+    let dir = scratch("partial-tree");
+    let out = run(&["extract", img.path(), "/", dir.to_str().unwrap()]);
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{message}");
+    assert!(!dir.join("HELLO.TXT").exists(), "{message}");
+    assert!(message.contains("incomplete"), "{message}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn an_extract_error_cannot_drive_the_terminal() {
+    let mut v = broken_chain_volume();
+    let root = 3 * BPS;
+    // a long name with an escape sequence over the file whose chain is broken
+    let alias = b"EVIL    TXT";
+    let mut entry = short(alias, 0x20, 2, 600);
+    for b in &mut v[root..root + 6 * 32] {
+        *b = 0;
+    }
+    v[root..root + 32].copy_from_slice(&long_entry("\u{1b}[2J.txt", alias));
+    entry[11] = 0x20;
+    v[root + 32..root + 64].copy_from_slice(&entry);
+    let img = image_of("escape", &v);
+    let dir = scratch("escape");
+    let out = run(&["extract", img.path(), "/", dir.to_str().unwrap()]);
+    let message = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{message}");
+    assert!(message.contains("[2J.txt"), "{message:?}");
+    assert!(!message.contains('\u{1b}'), "{message:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An output that refuses every write, as a closed pipe does: here the write end of a pipe whose reader has
+/// exited.
+#[cfg(unix)]
+fn closed_pipe() -> Stdio {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pipe = child.stdin.take().unwrap();
+    child.wait().unwrap();
+    pipe.into()
+}
+
+/// The same on Windows, where `std` relays a child's pipe through another one that stays open: a handle that was
+/// opened for reading only.
+#[cfg(windows)]
+fn closed_pipe() -> Stdio {
+    std::fs::File::open(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .unwrap()
+        .into()
+}
+
+#[test]
+fn a_closed_pipe_is_not_a_panic() {
+    let img = image_of("pipe", &mbr_disk());
+    let p = img.path();
+    for args in [
+        &["info", p][..],
+        &["info", "--json", p],
+        &["stat", p, "hello.txt"],
+        &["stat", "--json", p, "hello.txt"],
+        &["stat", p, "/"],
+        &["stat", "--json", p, "/"],
+        &["ls", p],
+        &["cat", p, "hello.txt"],
+    ] {
+        let mut args = args.to_vec();
+        args.extend(["--partition", "1"]);
+        let status = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+            .args(&args)
+            .stdout(closed_pipe())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(1), "{args:?}");
+    }
+    let status = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .args(["partitions", p])
+        .stdout(closed_pipe())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+
+    // messages have nowhere to go either: the work is still done and the status still says how it went
+    let dir = scratch("nostderr");
+    let status = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .args(["extract", p, "/", dir.to_str().unwrap(), "--partition", "1"])
+        .stderr(closed_pipe())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .args(["cat", p, "missing", "--partition", "1"])
+        .stderr(closed_pipe())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+}
+
+#[test]
+fn an_argument_that_is_not_unicode_is_refused() {
+    #[cfg(unix)]
+    let odd = {
+        use std::os::unix::ffi::OsStringExt as _;
+        std::ffi::OsString::from_vec(vec![b'a', 0xFF])
+    };
+    #[cfg(windows)]
+    let odd = {
+        use std::os::windows::ffi::OsStringExt as _;
+        std::ffi::OsString::from_wide(&[u16::from(b'a'), 0xD800])
+    };
+    let out = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .arg("info")
+        .arg(odd)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Unicode"));
+}
+
+/// A link that leads nowhere is still something at the destination: it is refused and not written through.
+#[test]
+fn extract_refuses_a_dangling_link_as_destination() {
+    let img = Img::new("dangling");
+    let target = scratch("dangling-target");
+    let link = scratch("dangling-link");
+    let _ = std::fs::remove_file(&link);
+    let _ = std::fs::remove_dir(&link);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    // a junction needs no privilege, unlike a symbolic link
+    #[cfg(windows)]
+    assert!(
+        Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .args([&link, &target])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    for source in ["hello.txt", "/"] {
+        let out = run(&["extract", img.path(), source, link.to_str().unwrap()]);
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{source}: {message}");
+        assert!(
+            message.contains("already exists; extract never overwrites"),
+            "{source}: {message}"
+        );
+        assert!(!target.exists(), "{source}: written through the link");
+    }
+    // a junction is removed as a directory, a Unix link as a file
+    std::fs::remove_dir(&link)
+        .or_else(|_| std::fs::remove_file(&link))
+        .unwrap();
+}
+
+/// A FAT12 volume with `depth` directories nested one in the next, each with a 255-character long name, and
+/// `files` empty files in the deepest. Under 500 KiB, but every one of those files has a path of some 25,000
+/// characters.
+fn deep_volume(depth: usize, files: usize) -> Vec<u8> {
+    let name = "n".repeat(255);
+    let alias = b"N~1        ";
+    // the 20 long entries of the name, last part first (S24 to S26), then the short entry
+    let subdirectory = |cluster: u16| {
+        let mut units: Vec<u16> = name.encode_utf16().collect();
+        units.push(0);
+        units.resize(20 * 13, 0xFFFF);
+        let mut slots = Vec::new();
+        for ord in (1..=20u8).rev() {
+            let mut e = long_entry("x", alias); // for its attribute and checksum
+            e[0] = if ord == 20 { 0x40 | ord } else { ord };
+            let part = &units[13 * usize::from(ord - 1)..][..13];
+            for (i, u) in part.iter().enumerate() {
+                let off = match i {
+                    0..=4 => 1 + 2 * i,
+                    5..=10 => 14 + 2 * (i - 5),
+                    _ => 28 + 2 * (i - 11),
+                };
+                e[off..off + 2].copy_from_slice(&u.to_le_bytes());
+            }
+            slots.extend(e);
+        }
+        slots.extend(short(alias, 0x10, cluster, 0));
+        slots
+    };
+    let dots = |own: u16| {
+        let mut v = short(b".          ", 0x10, own, 0).to_vec();
+        v.extend(short(b"..         ", 0x10, 0, 0));
+        v
+    };
+    // the clusters of each directory below the root: two for each but the last
+    let leaf = (files + 2) * 32;
+    let clusters = 2 * (depth - 1) + leaf.div_ceil(BPS);
+    let fat_sectors = ((clusters + 2) * 3 / 2 + 1).div_ceil(BPS);
+    let root_at = 1 + 2 * fat_sectors;
+    let data_at = root_at + 2; // 32 root entries
+    let total = data_at + clusters;
+    assert!(clusters < 4085, "FAT12");
+
+    let mut v = vec![0u8; total * BPS];
+    v[..BPS].copy_from_slice(&tiny_volume()[..BPS]);
+    v[17..19].copy_from_slice(&32u16.to_le_bytes());
+    v[19..21].copy_from_slice(&(total as u16).to_le_bytes());
+    v[22..24].copy_from_slice(&(fat_sectors as u16).to_le_bytes());
+    let mut fat = vec![0u16; clusters + 2];
+    fat[0] = 0xFF8;
+    fat[1] = 0xFFF;
+    let first_of = |level: usize| 2 + 2 * (level - 1);
+    for level in 1..=depth {
+        let first = first_of(level);
+        let count = if level == depth {
+            leaf.div_ceil(BPS)
+        } else {
+            2
+        };
+        for (n, next) in fat.iter_mut().enumerate().skip(first).take(count) {
+            *next = if n + 1 == first + count {
+                0xFFF
+            } else {
+                (n + 1) as u16
+            };
+        }
+        let mut slots = dots(first as u16);
+        if level == depth {
+            for i in 0..files {
+                let short_name: [u8; 11] = format!("F{i:07}   ").as_bytes().try_into().unwrap();
+                slots.extend(short(&short_name, 0x20, 0, 0));
+            }
+        } else {
+            slots.extend(subdirectory(first_of(level + 1) as u16));
+        }
+        let at = (data_at + first - 2) * BPS;
+        v[at..at + slots.len()].copy_from_slice(&slots);
+    }
+    for (n, val) in fat.iter().enumerate() {
+        for copy in 0..2 {
+            let off = (1 + copy * fat_sectors) * BPS + n + n / 2;
+            if n % 2 == 1 {
+                v[off] |= ((val & 0x0F) << 4) as u8;
+                v[off + 1] = (val >> 4) as u8;
+            } else {
+                v[off] = *val as u8;
+                v[off + 1] |= (val >> 8) as u8;
+            }
+        }
+    }
+    let root = subdirectory(first_of(1) as u16);
+    v[root_at * BPS..root_at * BPS + root.len()].copy_from_slice(&root);
+    v
+}
+
+/// The most memory the process has had resident, where this test knows how to ask.
+fn peak_memory(pid: u32) -> Option<u64> {
+    if cfg!(windows) {
+        let script = format!("(Get-Process -Id {pid}).PeakWorkingSet64");
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+            .unwrap();
+        Some(text(&out).trim().parse().unwrap())
+    } else {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+        Some(line.split_whitespace().nth(1)?.parse::<u64>().ok()? * 1024)
+    }
+}
+
+/// A small image can describe a great many very long paths. The tree is held once, not once per path.
+#[test]
+fn a_deep_tree_does_not_cost_memory_for_every_path() {
+    #![allow(clippy::naive_bytecount)] // no dependency for a test that counts lines
+    use std::io::Read as _;
+
+    let (depth, files) = (100, 10_000);
+    let bytes = deep_volume(depth, files);
+    assert!(bytes.len() < 500 << 10);
+    let img = image_of("deep", &bytes);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .args(["ls", "-r", img.path()])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = child.stdout.take().unwrap();
+    // once the first byte is out the tree has been read, and the unread pipe holds the process where it is
+    let mut buf = vec![0u8; 64 * 1024];
+    out.read_exact(&mut buf[..1]).unwrap();
+    let peak = peak_memory(child.id());
+    let mut lines = 0;
+    loop {
+        let n = out.read(&mut buf).unwrap();
+        if n == 0 {
+            break;
+        }
+        lines += buf[..n].iter().filter(|&&b| b == b'\n').count();
+    }
+    assert!(child.wait().unwrap().success());
+    assert_eq!(lines, depth + files, "every entry is still listed");
+    if let Some(peak) = peak {
+        assert!(peak < 128 << 20, "peak resident memory {peak} bytes");
+    }
+}
+
+/// A virtual disk without a partition table is a volume, and is opened the way `partitions` says to.
+#[test]
+fn a_vhdx_holding_a_bare_volume_opens_without_partition() {
+    let bytes = vhdx_of(&tiny_volume(), 512).build();
+    let img = image_of("vhdx-bare", &bytes);
+    let p = img.path();
+    refused(&["partitions", p], "itself a FAT volume");
+    assert_eq!(ok(&["cat", p, "hello.txt"]), "hello");
+    // --offset and --length address the file itself
+    refused(&["info", p, "--offset", "0"], "not a FAT volume");
 }

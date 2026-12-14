@@ -2,6 +2,22 @@
 //! a raw disk image or VHDX. Read-only: the image is opened for reading and nothing in it is ever changed. See
 //! `README.md` for the plan and what exists.
 
+/// `println!` that gives the failed write back instead of panicking: a closed pipe is an ordinary way to stop.
+macro_rules! say {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        writeln!(std::io::stdout().lock(), $($arg)*).map_err(|e| e.to_string())?
+    }};
+}
+
+/// `eprintln!` that does not panic: a message with nowhere to go is dropped and the work carries on.
+macro_rules! warn {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
 mod args;
 mod disk;
 mod extract;
@@ -25,11 +41,20 @@ use window::Window;
 const LS_MAX_ENTRIES: u64 = 100_000;
 
 fn main() -> ExitCode {
-    let result = args::parse(std::env::args().skip(1).collect()).and_then(|a| run(&a));
+    // `args` panics on an argument that is not Unicode
+    let result = std::env::args_os()
+        .skip(1)
+        .map(|a| {
+            a.into_string()
+                .map_err(|a| format!("argument {a:?} is not valid Unicode"))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(args::parse)
+        .and_then(|a| run(&a));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
-            eprintln!("fatkit-cli: {message}");
+            warn!("fatkit-cli: {message}");
             ExitCode::FAILURE
         }
     }
@@ -39,7 +64,12 @@ fn open(a: &Args, image: &str) -> Result<Volume<Window>, String> {
     if let Some(number) = a.partition {
         return open_partition(image, number);
     }
-    let disk = Disk::raw(image)?;
+    // With no window asked for, the volume is the whole disk, which for a VHDX is the virtual one.
+    let disk = if a.offset.is_none() && a.length.is_none() {
+        Disk::detect(image)?
+    } else {
+        Disk::raw(image)?
+    };
     let offset = a.offset.unwrap_or(0);
     let available = disk
         .len()
@@ -64,7 +94,7 @@ fn open_partition(image: &str, number: usize) -> Result<Volume<Window>, String> 
 
 fn note(image: &str, table: &partitions::Table) {
     for n in &table.notes {
-        eprintln!("fatkit-cli: {image}: {n}");
+        warn!("fatkit-cli: {image}: {n}");
     }
 }
 
@@ -99,10 +129,7 @@ fn run(a: &Args) -> Result<(), String> {
     }
     let vol = open(a, image)?;
     match (cmd.as_str(), rest) {
-        ("info", []) => {
-            info(&vol, a.json);
-            Ok(())
-        }
+        ("info", []) => info(&vol, a.json),
         ("ls", []) => list(&vol, a, "/"),
         ("ls", [path]) => list(&vol, a, path),
         ("stat", [path]) => stat(&vol, a.json, path),
@@ -132,7 +159,7 @@ fn dir_of(vol: &Volume<Window>, path: &str) -> Result<DirRef, String> {
     }
 }
 
-fn info(vol: &Volume<Window>, json: bool) {
+fn info(vol: &Volume<Window>, json: bool) -> Result<(), String> {
     let g = vol.geometry();
     let i = vol.info();
     let label = String::from_utf8_lossy(&i.volume_label)
@@ -140,7 +167,7 @@ fn info(vol: &Volume<Window>, json: bool) {
         .to_string();
     let serial = i.volume_id.map(|v| format!("{v:08X}"));
     if json {
-        println!(
+        say!(
             "{{\"type\": {}, \"bytes_per_sector\": {}, \"sectors_per_cluster\": {}, \"data_clusters\": {}, \"fats\": {}, \"serial\": {}, \"label\": {}}}",
             render::json_string(&format!("{:?}", g.kind)),
             g.bytes_per_sector,
@@ -153,40 +180,27 @@ fn info(vol: &Volume<Window>, json: bool) {
             render::json_string(&label),
         );
     } else {
-        println!("type            {:?}", g.kind);
-        println!("bytes/sector    {}", g.bytes_per_sector);
-        println!("sectors/cluster {}", g.sectors_per_cluster);
-        println!("data clusters   {}", g.cluster_count);
-        println!("fats            {}", g.num_fats);
+        say!("type            {:?}", g.kind);
+        say!("bytes/sector    {}", g.bytes_per_sector);
+        say!("sectors/cluster {}", g.sectors_per_cluster);
+        say!("data clusters   {}", g.cluster_count);
+        say!("fats            {}", g.num_fats);
         if let Some(s) = serial {
-            println!("serial          {s}");
+            say!("serial          {s}");
         }
-        println!("label           {}", render::printable(&label));
+        say!("label           {}", render::printable(&label));
     }
+    Ok(())
 }
 
 fn list(vol: &Volume<Window>, a: &Args, path: &str) -> Result<(), String> {
     let dir = dir_of(vol, path)?;
-    let mut lines: Vec<String> = Vec::new();
-    let mut push = |rel: Option<&str>, e: &Entry| {
-        let v = render::view(e);
-        lines.push(if a.json {
-            render::json_entry(rel, &v)
-        } else {
-            render::human_line(rel, &v)
-        });
-    };
-    if a.recursive {
-        let mut stack: Vec<String> = Vec::new();
-        vol.walk_dir_with_budget(dir, LS_MAX_ENTRIES, &mut |w| {
-            stack.truncate(w.depth);
-            stack.push(w.entry.name());
-            let rel = stack.join("/");
-            push(Some(&rel), w.entry);
-            Ok(())
-        })
-        .map_err(|e| format!("{path}: {e}"))?;
+    // Only the entries are held, each with its depth: the paths are built one at a time as they are written, so
+    // that a deep tree costs no more memory than a flat one.
+    let entries: Vec<(usize, Entry)> = if a.recursive {
+        extract::collect_tree(vol, dir, LS_MAX_ENTRIES).map_err(|e| format!("{path}: {e}"))?
     } else {
+        let mut entries = Vec::new();
         for (n, item) in vol
             .read_dir(dir)
             .map_err(|e| format!("{path}: {e}"))?
@@ -201,28 +215,46 @@ fn list(vol: &Volume<Window>, a: &Args, path: &str) -> Result<(), String> {
                 e.class(),
                 fatkit::dirent::ShortClass::File | fatkit::dirent::ShortClass::Directory
             ) {
-                push(None, &e);
+                entries.push((0, e));
             }
         }
-    }
-    let mut out = std::io::stdout().lock();
-    let text = if a.json {
-        format!("[{}]", lines.join(",\n "))
-    } else {
-        lines.join("\n")
+        entries
     };
-    if !text.is_empty() {
-        writeln!(out, "{text}").map_err(|e| e.to_string())?;
+    write_listing(&entries, a).map_err(|e| e.to_string())
+}
+
+fn write_listing(entries: &[(usize, Entry)], a: &Args) -> std::io::Result<()> {
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut stack: Vec<String> = Vec::new();
+    if a.json {
+        write!(out, "[")?;
     }
-    Ok(())
+    for (n, (depth, e)) in entries.iter().enumerate() {
+        let rel = a.recursive.then(|| {
+            stack.truncate(*depth);
+            stack.push(e.name());
+            stack.join("/")
+        });
+        let v = render::view(e);
+        if a.json {
+            let comma = if n == 0 { "" } else { ",\n " };
+            write!(out, "{comma}{}", render::json_entry(rel.as_deref(), &v))?;
+        } else {
+            writeln!(out, "{}", render::human_line(rel.as_deref(), &v))?;
+        }
+    }
+    if a.json {
+        writeln!(out, "]")?;
+    }
+    out.flush()
 }
 
 fn stat(vol: &Volume<Window>, json: bool, path: &str) -> Result<(), String> {
     if is_root(path) {
         if json {
-            println!("{{\"path\": \"/\", \"type\": \"directory\", \"root\": true}}");
+            say!("{{\"path\": \"/\", \"type\": \"directory\", \"root\": true}}");
         } else {
-            println!(
+            say!(
                 "path            /\ntype            directory (the root, which has no entry of its own)"
             );
         }
@@ -250,18 +282,18 @@ fn stat(vol: &Volume<Window>, json: bool, path: &str) -> Result<(), String> {
             mismatch.map_or_else(|| "null".to_string(), |m| m.0.to_string()),
             mismatch.map_or_else(|| "null".to_string(), |m| m.1.to_string()),
         );
-        println!("{}{extra}}}", &base[..base.len() - 1]);
+        say!("{}{extra}}}", &base[..base.len() - 1]);
     } else {
-        println!("path            {}", render::printable(path));
-        println!("name            {}", render::printable(&v.name));
-        println!("short name      {}", render::printable(&v.short_name));
-        println!(
+        say!("path            {}", render::printable(path));
+        say!("name            {}", render::printable(&v.name));
+        say!("short name      {}", render::printable(&v.short_name));
+        say!(
             "long name       {}",
             if v.has_long_name { "yes" } else { "no" }
         );
-        println!("type            {}", v.kind);
-        println!("size            {}", v.size);
-        println!(
+        say!("type            {}", v.kind);
+        say!("size            {}", v.size);
+        say!(
             "attributes      {}",
             if v.attributes.is_empty() {
                 "none".to_string()
@@ -269,20 +301,20 @@ fn stat(vol: &Volume<Window>, json: bool, path: &str) -> Result<(), String> {
                 v.attributes.join(", ")
             }
         );
-        println!("first cluster   {}", v.first_cluster);
-        println!("modified        {}", v.modified.as_deref().unwrap_or("-"));
-        println!("created         {}", v.created.as_deref().unwrap_or("-"));
-        println!("accessed        {}", v.accessed.as_deref().unwrap_or("-"));
-        println!(
+        say!("first cluster   {}", v.first_cluster);
+        say!("modified        {}", v.modified.as_deref().unwrap_or("-"));
+        say!("created         {}", v.created.as_deref().unwrap_or("-"));
+        say!("accessed        {}", v.accessed.as_deref().unwrap_or("-"));
+        say!(
             "chain clusters  {}",
             clusters.map_or_else(|| "unreadable".to_string(), |c| c.to_string())
         );
         if let Some((exceeds, longer)) = mismatch {
             if exceeds {
-                println!("warning         the size field claims more than the cluster chain holds");
+                say!("warning         the size field claims more than the cluster chain holds");
             }
             if longer {
-                println!("warning         the chain is longer than the size field needs");
+                say!("warning         the chain is longer than the size field needs");
             }
         }
     }
@@ -309,7 +341,7 @@ fn cat(vol: &Volume<Window>, a: &Args, path: &str) -> Result<(), String> {
         ));
     }
     if report.size_exceeds_chain {
-        eprintln!(
+        warn!(
             "fatkit-cli: {path}: the size field claims more than the cluster chain holds; output is cut short"
         );
     }
@@ -335,7 +367,7 @@ fn extract_cmd(vol: &Volume<Window>, a: &Args, path: &str, dest: &str) -> Result
         Some(find(vol, path)?)
     };
     let s = extract::extract(vol, entry.as_ref(), Path::new(dest), cap(a))?;
-    eprintln!(
+    warn!(
         "extracted {} files and {} directories ({} bytes) to {dest}",
         s.files, s.directories, s.bytes
     );
