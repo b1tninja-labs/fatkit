@@ -2,8 +2,8 @@
 
 `fatkit` and `fatkit-cli` 0.1.0 are on crates.io (seen with `cargo info` on 2026-12-13). The owner removed
 `publish = false` on 2026-12-05. This page records the setup for later releases. It was written before the first
-publish; this repository holds no `v*` tag, and whether the trusted-publisher entries and the `release` environment
-exist has not been checked. The pattern is the one in `rdpkit`'s `docs/publishing.md`, adapted for a workspace of two
+publish; this repository holds no `v*` tag. The GitHub `release` environment exists (required reviewer, tags `v*` only;
+checked 2026-12-13). Whether the trusted-publisher entries exist on crates.io has not been checked. The pattern is the one in `rdpkit`'s `docs/publishing.md`, adapted for a workspace of two
 publishable crates.
 
 Source for the Trusted Publishing facts: the crates.io page <https://crates.io/docs/trusted-publishing> as summarised
@@ -24,7 +24,7 @@ Both manifests carry an `include` allow-list (so nothing new ships by accident),
 fatkit` was run locally on a clean tree (it uploads nothing; `cargo publish --dry-run` refuses a `publish = false` crate,
 so it is not the check) and the packaged crate **verifies** (it builds from its own tarball).
 
-- **`fatkit` ships (55 files):** `src/`, `tests/` (including the env-gated tests, which skip without their environment
+- **`fatkit` ships (56 files at 0.1.1):** `src/`, `tests/` (including the env-gated tests, which skip without their environment
   variables), `docs/layout.md`, `msrv.md`, `sources.md`, `publishing.md`, `tools/make_fixtures.ps1` and
   `tools/populate.py` (the generator of the test volumes, not its output), `README.md` (the crate documentation),
   `CHANGELOG.md`, `ROADMAP.md`, `PLAN.md`, `CONTRIBUTING.md`, `LICENSE`, the lint and toolchain files, `Cargo.toml`,
@@ -73,4 +73,4 @@ by this session. `ci.yml` still uses floating tags; pin them the same way when i
 ## What could not be verified here
 
 - That the pinned commits are the ones the tags name (no GitHub API call was made).
-- That the `release` environment and the trusted-publisher entries exist.
+- That the trusted-publisher entries exist on crates.io for both crates.

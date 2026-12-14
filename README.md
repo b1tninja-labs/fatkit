@@ -7,7 +7,7 @@ The crate owns no file, socket, clock or random source and contains no `unsafe` 
 never writes a volume, never trusts a size, count or cluster number from the image before checking it against the
 volume and a cap, and treats the `FSInfo` sector as hints only.
 
-Version 0.1.0 is on crates.io, as are its tool (`fatkit-cli`). It is an early release: see "Status" below before
+The library (`fatkit`) and its tool (`fatkit-cli`) are on crates.io. It is an early release: see "Status" below before
 relying on it.
 
 ```text
@@ -50,8 +50,7 @@ short entry, otherwise the short name (non-ASCII bytes of the OEM code page show
 `fatkit-cli` (a separate crate in this workspace, so this crate keeps no I/O) is a read-only tool over the library:
 `info`, `ls` (long names shown, `-r` for the tree), `stat`, `cat` and `extract` on a raw volume image, human or `--json`
 output, with a cap on what `cat` and `extract` write that `--max-bytes` raises explicitly. `extract` never overwrites
-and cleans names that come from the volume. See `fatkit-cli/README.md` for the plan and what is not done (opening a
-partition of a VHDX by path).
+and cleans names that come from the volume. See `fatkit-cli/README.md` for the plan.
 
 ```text
 cargo run -p fatkit-cli -- info    volume.img
@@ -62,7 +61,7 @@ cargo run -p fatkit-cli -- extract volume.img /EFI ./efi-copy
 ```
 
 `--partition N` opens a partition of a raw GPT or MBR disk image or of a VHDX (`partitions <image>` lists them);
-`--offset N --length N` selects a volume by position. Partition support is newer than the released 0.1.0.
+`--offset N --length N` selects a volume by position. Partition support is new in 0.1.1.
 
 ## Status
 
