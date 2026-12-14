@@ -1,5 +1,4 @@
-//! Stubs for the `fat.hostile.*` rows of ROADMAP.md. Each is `#[ignore]`d with a reason that names its row id; fill
-//! them in when the row is built, never delete them. The FAT specification is not in the corpus, so no layout is written here.
+//! Tests of the `fat.hostile.*` rows of ROADMAP.md, which names them; layouts and rules are `docs/sources.md` S-facts.
 #![allow(clippy::cast_possible_truncation)]
 
 /// Every `.rs` file under `src/`, as (name, text).

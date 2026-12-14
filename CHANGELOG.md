@@ -21,6 +21,7 @@ Fixed:
 
 Added:
 
+- tests from an audit of the obligation matrix (no change to the library's behaviour);
 - `FileReader` and `Volume::file_reader` (reading a file in order walks its chain once), `Volume::fat_media_matches`;
 - `fatkit-cli`: `partitions <image>` and `--partition N` open a partition of a raw GPT or MBR disk image or of a
   VHDX. New dependencies of the tool only: `diskkit` 0.1 and `vhdkit` 0.1 (Apache-2.0).
