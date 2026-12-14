@@ -9,7 +9,7 @@
 #![allow(clippy::cast_possible_truncation)]
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use diskkit::Guid;
 use diskkit::crc::crc32;
@@ -1078,4 +1078,76 @@ fn an_extract_error_cannot_drive_the_terminal() {
     assert!(message.contains("[2J.txt"), "{message:?}");
     assert!(!message.contains('\u{1b}'), "{message:?}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An output that refuses every write, as a closed pipe does: here the write end of a pipe whose reader has
+/// exited.
+#[cfg(unix)]
+fn closed_pipe() -> Stdio {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pipe = child.stdin.take().unwrap();
+    child.wait().unwrap();
+    pipe.into()
+}
+
+/// The same on Windows, where `std` relays a child's pipe through another one that stays open: a handle that was
+/// opened for reading only.
+#[cfg(windows)]
+fn closed_pipe() -> Stdio {
+    std::fs::File::open(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .unwrap()
+        .into()
+}
+
+#[test]
+fn a_closed_pipe_is_not_a_panic() {
+    let img = image_of("pipe", &mbr_disk());
+    let p = img.path();
+    for args in [
+        &["info", p][..],
+        &["info", "--json", p],
+        &["stat", p, "hello.txt"],
+        &["stat", "--json", p, "hello.txt"],
+        &["stat", p, "/"],
+        &["stat", "--json", p, "/"],
+        &["ls", p],
+        &["cat", p, "hello.txt"],
+    ] {
+        let mut args = args.to_vec();
+        args.extend(["--partition", "1"]);
+        let status = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+            .args(&args)
+            .stdout(closed_pipe())
+            .stderr(Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.code(), Some(1), "{args:?}");
+    }
+    let status = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .args(["partitions", p])
+        .stdout(closed_pipe())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
+
+    // messages have nowhere to go either: the work is still done and the status still says how it went
+    let dir = scratch("nostderr");
+    let status = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .args(["extract", p, "/", dir.to_str().unwrap(), "--partition", "1"])
+        .stderr(closed_pipe())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(0));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .args(["cat", p, "missing", "--partition", "1"])
+        .stderr(closed_pipe())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(1));
 }

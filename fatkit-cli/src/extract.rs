@@ -134,7 +134,7 @@ fn copy_data<S: ByteSource>(
         offset += n as u64;
     }
     if offset < u64::from(entry.size()) {
-        eprintln!(
+        warn!(
             "fatkit-cli: {}: the size field claims more than the cluster chain holds; the copy is cut short",
             render::printable(&entry.name())
         );
