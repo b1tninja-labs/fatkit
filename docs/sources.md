@@ -149,9 +149,11 @@ volume is stored here: only counts and facts.
 
 Mutation check against the real bytes (the harness fails when the code is broken): the long-name slot offset, the
 long-name last-entry flag, the cluster-to-offset arithmetic and the FAT32 entry mask were each broken once and the
-real-volume checks failed. **Two mutations survived, so the real volume does not settle them**: the high 16 bits of a
-first cluster (every cluster on this volume is below 65,536) and a day-31 date. Those two stay settled only by the
-hand-built vectors.
+real-volume checks failed. **One mutation survived, so the real volume does not settle it**: a day-31 date, which stays
+settled only by the hand-built vectors. An earlier version of this page also said the high 16 bits of a first cluster
+were not exercised because every cluster here is below 65,536. That was wrong: the mutation had changed a doc comment,
+not the code, and `BCD` starts at cluster 67,604. On 2026-12-13 the code mutation was run against the volume through
+`fatkit-cli cat --partition 1` and `BCD` no longer began with `regf`, so the volume does settle the high word.
 
 Not settled by this volume: FAT12 and FAT16 (no real image), a second FAT copy that disagrees, deleted entries, a
 volume with `BPB_FATSz` larger than needed, 4096-byte sectors, and a directory spanning many clusters.
