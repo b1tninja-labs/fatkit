@@ -190,26 +190,12 @@ fn info(vol: &Volume<Window>, json: bool) -> Result<(), String> {
 
 fn list(vol: &Volume<Window>, a: &Args, path: &str) -> Result<(), String> {
     let dir = dir_of(vol, path)?;
-    let mut lines: Vec<String> = Vec::new();
-    let mut push = |rel: Option<&str>, e: &Entry| {
-        let v = render::view(e);
-        lines.push(if a.json {
-            render::json_entry(rel, &v)
-        } else {
-            render::human_line(rel, &v)
-        });
-    };
-    if a.recursive {
-        let mut stack: Vec<String> = Vec::new();
-        vol.walk_dir_with_budget(dir, LS_MAX_ENTRIES, &mut |w| {
-            stack.truncate(w.depth);
-            stack.push(w.entry.name());
-            let rel = stack.join("/");
-            push(Some(&rel), w.entry);
-            Ok(())
-        })
-        .map_err(|e| format!("{path}: {e}"))?;
+    // Only the entries are held, each with its depth: the paths are built one at a time as they are written, so
+    // that a deep tree costs no more memory than a flat one.
+    let entries: Vec<(usize, Entry)> = if a.recursive {
+        extract::collect_tree(vol, dir, LS_MAX_ENTRIES).map_err(|e| format!("{path}: {e}"))?
     } else {
+        let mut entries = Vec::new();
         for (n, item) in vol
             .read_dir(dir)
             .map_err(|e| format!("{path}: {e}"))?
@@ -224,20 +210,38 @@ fn list(vol: &Volume<Window>, a: &Args, path: &str) -> Result<(), String> {
                 e.class(),
                 fatkit::dirent::ShortClass::File | fatkit::dirent::ShortClass::Directory
             ) {
-                push(None, &e);
+                entries.push((0, e));
             }
         }
-    }
-    let mut out = std::io::stdout().lock();
-    let text = if a.json {
-        format!("[{}]", lines.join(",\n "))
-    } else {
-        lines.join("\n")
+        entries
     };
-    if !text.is_empty() {
-        writeln!(out, "{text}").map_err(|e| e.to_string())?;
+    write_listing(&entries, a).map_err(|e| e.to_string())
+}
+
+fn write_listing(entries: &[(usize, Entry)], a: &Args) -> std::io::Result<()> {
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut stack: Vec<String> = Vec::new();
+    if a.json {
+        write!(out, "[")?;
     }
-    Ok(())
+    for (n, (depth, e)) in entries.iter().enumerate() {
+        let rel = a.recursive.then(|| {
+            stack.truncate(*depth);
+            stack.push(e.name());
+            stack.join("/")
+        });
+        let v = render::view(e);
+        if a.json {
+            let comma = if n == 0 { "" } else { ",\n " };
+            write!(out, "{comma}{}", render::json_entry(rel.as_deref(), &v))?;
+        } else {
+            writeln!(out, "{}", render::human_line(rel.as_deref(), &v))?;
+        }
+    }
+    if a.json {
+        writeln!(out, "]")?;
+    }
+    out.flush()
 }
 
 fn stat(vol: &Volume<Window>, json: bool, path: &str) -> Result<(), String> {

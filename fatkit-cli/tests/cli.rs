@@ -1209,3 +1209,149 @@ fn extract_refuses_a_dangling_link_as_destination() {
         .or_else(|_| std::fs::remove_file(&link))
         .unwrap();
 }
+
+/// A FAT12 volume with `depth` directories nested one in the next, each with a 255-character long name, and
+/// `files` empty files in the deepest. Under 500 KiB, but every one of those files has a path of some 25,000
+/// characters.
+fn deep_volume(depth: usize, files: usize) -> Vec<u8> {
+    let name = "n".repeat(255);
+    let alias = b"N~1        ";
+    // the 20 long entries of the name, last part first (S24 to S26), then the short entry
+    let subdirectory = |cluster: u16| {
+        let mut units: Vec<u16> = name.encode_utf16().collect();
+        units.push(0);
+        units.resize(20 * 13, 0xFFFF);
+        let mut slots = Vec::new();
+        for ord in (1..=20u8).rev() {
+            let mut e = long_entry("x", alias); // for its attribute and checksum
+            e[0] = if ord == 20 { 0x40 | ord } else { ord };
+            let part = &units[13 * usize::from(ord - 1)..][..13];
+            for (i, u) in part.iter().enumerate() {
+                let off = match i {
+                    0..=4 => 1 + 2 * i,
+                    5..=10 => 14 + 2 * (i - 5),
+                    _ => 28 + 2 * (i - 11),
+                };
+                e[off..off + 2].copy_from_slice(&u.to_le_bytes());
+            }
+            slots.extend(e);
+        }
+        slots.extend(short(alias, 0x10, cluster, 0));
+        slots
+    };
+    let dots = |own: u16| {
+        let mut v = short(b".          ", 0x10, own, 0).to_vec();
+        v.extend(short(b"..         ", 0x10, 0, 0));
+        v
+    };
+    // the clusters of each directory below the root: two for each but the last
+    let leaf = (files + 2) * 32;
+    let clusters = 2 * (depth - 1) + leaf.div_ceil(BPS);
+    let fat_sectors = ((clusters + 2) * 3 / 2 + 1).div_ceil(BPS);
+    let root_at = 1 + 2 * fat_sectors;
+    let data_at = root_at + 2; // 32 root entries
+    let total = data_at + clusters;
+    assert!(clusters < 4085, "FAT12");
+
+    let mut v = vec![0u8; total * BPS];
+    v[..BPS].copy_from_slice(&tiny_volume()[..BPS]);
+    v[17..19].copy_from_slice(&32u16.to_le_bytes());
+    v[19..21].copy_from_slice(&(total as u16).to_le_bytes());
+    v[22..24].copy_from_slice(&(fat_sectors as u16).to_le_bytes());
+    let mut fat = vec![0u16; clusters + 2];
+    fat[0] = 0xFF8;
+    fat[1] = 0xFFF;
+    let first_of = |level: usize| 2 + 2 * (level - 1);
+    for level in 1..=depth {
+        let first = first_of(level);
+        let count = if level == depth {
+            leaf.div_ceil(BPS)
+        } else {
+            2
+        };
+        for (n, next) in fat.iter_mut().enumerate().skip(first).take(count) {
+            *next = if n + 1 == first + count {
+                0xFFF
+            } else {
+                (n + 1) as u16
+            };
+        }
+        let mut slots = dots(first as u16);
+        if level == depth {
+            for i in 0..files {
+                let short_name: [u8; 11] = format!("F{i:07}   ").as_bytes().try_into().unwrap();
+                slots.extend(short(&short_name, 0x20, 0, 0));
+            }
+        } else {
+            slots.extend(subdirectory(first_of(level + 1) as u16));
+        }
+        let at = (data_at + first - 2) * BPS;
+        v[at..at + slots.len()].copy_from_slice(&slots);
+    }
+    for (n, val) in fat.iter().enumerate() {
+        for copy in 0..2 {
+            let off = (1 + copy * fat_sectors) * BPS + n + n / 2;
+            if n % 2 == 1 {
+                v[off] |= ((val & 0x0F) << 4) as u8;
+                v[off + 1] = (val >> 4) as u8;
+            } else {
+                v[off] = *val as u8;
+                v[off + 1] |= (val >> 8) as u8;
+            }
+        }
+    }
+    let root = subdirectory(first_of(1) as u16);
+    v[root_at * BPS..root_at * BPS + root.len()].copy_from_slice(&root);
+    v
+}
+
+/// The most memory the process has had resident, where this test knows how to ask.
+fn peak_memory(pid: u32) -> Option<u64> {
+    if cfg!(windows) {
+        let script = format!("(Get-Process -Id {pid}).PeakWorkingSet64");
+        let out = Command::new("powershell")
+            .args(["-NoProfile", "-Command", &script])
+            .output()
+            .unwrap();
+        Some(text(&out).trim().parse().unwrap())
+    } else {
+        let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+        let line = status.lines().find(|l| l.starts_with("VmHWM:"))?;
+        Some(line.split_whitespace().nth(1)?.parse::<u64>().ok()? * 1024)
+    }
+}
+
+/// A small image can describe a great many very long paths. The tree is held once, not once per path.
+#[test]
+fn a_deep_tree_does_not_cost_memory_for_every_path() {
+    #![allow(clippy::naive_bytecount)] // no dependency for a test that counts lines
+    use std::io::Read as _;
+
+    let (depth, files) = (100, 10_000);
+    let bytes = deep_volume(depth, files);
+    assert!(bytes.len() < 500 << 10);
+    let img = image_of("deep", &bytes);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .args(["ls", "-r", img.path()])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut out = child.stdout.take().unwrap();
+    // once the first byte is out the tree has been read, and the unread pipe holds the process where it is
+    let mut buf = vec![0u8; 64 * 1024];
+    out.read_exact(&mut buf[..1]).unwrap();
+    let peak = peak_memory(child.id());
+    let mut lines = 0;
+    loop {
+        let n = out.read(&mut buf).unwrap();
+        if n == 0 {
+            break;
+        }
+        lines += buf[..n].iter().filter(|&&b| b == b'\n').count();
+    }
+    assert!(child.wait().unwrap().success());
+    assert_eq!(lines, depth + files, "every entry is still listed");
+    if let Some(peak) = peak {
+        assert!(peak < 128 << 20, "peak resident memory {peak} bytes");
+    }
+}

@@ -142,19 +142,35 @@ fn copy_data<S: ByteSource>(
     Ok(offset)
 }
 
+/// The files and directories below `dir` in walk order, each with its depth (0 for `dir`'s own entries). A
+/// directory comes before what it holds. No paths are kept: see [`clean_component`] and the depths.
+pub fn collect_tree<S: ByteSource>(
+    vol: &Volume<S>,
+    dir: DirRef,
+    budget: u64,
+) -> Result<Vec<(usize, Entry)>, fatkit::Error> {
+    let mut items = Vec::new();
+    vol.walk_dir_with_budget(dir, budget, &mut |w| {
+        items.push((w.depth, w.entry.clone()));
+        Ok(())
+    })?;
+    Ok(items)
+}
+
 /// Create the listed directories and files under `dest`.
 fn write_tree<S: ByteSource>(
     vol: &Volume<S>,
-    items: &[(Vec<String>, bool, Entry)],
+    items: &[(usize, Entry)],
     dest: &Path,
     summary: &mut Summary,
 ) -> Result<(), String> {
-    for (parts, is_dir, e) in items {
+    let mut stack: Vec<String> = Vec::new();
+    for (depth, e) in items {
+        stack.truncate(*depth);
+        stack.push(clean_component(&e.name()));
         let mut path: PathBuf = dest.to_path_buf();
-        for p in parts {
-            path.push(p);
-        }
-        if *is_dir {
+        path.extend(&stack);
+        if e.is_directory() {
             fs::create_dir(&path).map_err(|err| {
                 format!(
                     "{}: {err} (two names may collide after cleaning)",
@@ -206,19 +222,12 @@ pub fn extract<S: ByteSource>(
     };
 
     // Preflight: list the tree, sum the sizes, refuse before anything is written.
-    let mut items: Vec<(Vec<String>, bool, Entry)> = Vec::new();
-    let mut stack: Vec<String> = Vec::new();
-    let mut total = 0u64;
-    vol.walk_dir_with_budget(dir, MAX_EXTRACT_ENTRIES, &mut |w| {
-        stack.truncate(w.depth);
-        stack.push(clean_component(&w.entry.name()));
-        if !w.entry.is_directory() {
-            total = total.saturating_add(u64::from(w.entry.size()));
-        }
-        items.push((stack.clone(), w.entry.is_directory(), w.entry.clone()));
-        Ok(())
-    })
-    .map_err(|e| format!("listing the tree: {e}"))?;
+    let items = collect_tree(vol, dir, MAX_EXTRACT_ENTRIES)
+        .map_err(|e| format!("listing the tree: {e}"))?;
+    let total = items
+        .iter()
+        .filter(|(_, e)| !e.is_directory())
+        .fold(0u64, |sum, (_, e)| sum.saturating_add(u64::from(e.size())));
     if total > max_bytes {
         return Err(too_big(total, max_bytes));
     }
