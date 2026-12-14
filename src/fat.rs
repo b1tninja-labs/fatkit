@@ -1,8 +1,8 @@
-//! Reading one entry of the first FAT (`fat.fat.entry`; `docs/sources.md` S12, S13, S15, S16).
+//! Reading one entry of the FAT (`fat.fat.entry`; `docs/sources.md` S12, S13, S15, S16).
 //!
 //! The entry for cluster `N` is read straight from the [`ByteSource`]: a source has no sector
-//! boundaries, so a FAT12 entry that straddles a sector (S13) is just two adjacent bytes. Only the
-//! first FAT is read; the other `num_fats` copies are not compared here.
+//! boundaries, so a FAT12 entry that straddles a sector (S13) is just two adjacent bytes. One FAT is
+//! read, the one at [`Geometry::fat_offset`]; the copies are not compared.
 
 use crate::geometry::{Geometry, Kind};
 use crate::{ByteSource, Error};
@@ -30,7 +30,7 @@ const fn read_width(kind: Kind) -> u64 {
     }
 }
 
-/// The byte offset, from the start of the first FAT, of the word that holds the entry for cluster
+/// The byte offset, from the start of a FAT, of the word that holds the entry for cluster
 /// `n` (S12: `N * 2` and `N * 4`; S13: `N + N / 2`).
 ///
 /// `n` may be 0 or 1 (the two reserved entries, S15) up to [`Geometry::max_cluster`]; the entry for
@@ -60,7 +60,7 @@ pub fn entry_offset(geometry: &Geometry, n: u32) -> Result<u64, Error> {
     Ok(offset)
 }
 
-/// Read the entry for cluster `n` from the first FAT.
+/// Read the entry for cluster `n` from the FAT at [`Geometry::fat_offset`].
 ///
 /// FAT12 takes the 16-bit word at `N + N / 2`, the low 12 bits for even `N` and the high 12 for odd
 /// `N`; FAT16 the 16-bit word at `2N`; FAT32 the 32-bit word at `4N` with the top four bits masked

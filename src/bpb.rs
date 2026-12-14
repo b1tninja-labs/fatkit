@@ -256,8 +256,10 @@ fn build_geometry(
     if fat_bytes < needed {
         return Err(Error::Invalid("FAT too small for the cluster count"));
     }
-    let fat_offset = u64::from(c.rsvd) * u64::from(bps);
-    let root_dir_offset = fat_offset + u64::from(c.num_fats) * fat_bytes;
+    let first_fat = u64::from(c.rsvd) * u64::from(bps);
+    // S7: with mirroring off only the active FAT is current. It is checked to be below the FAT count.
+    let fat_offset = first_fat + u64::from(tail.active_fat.unwrap_or(0)) * fat_bytes;
+    let root_dir_offset = first_fat + u64::from(c.num_fats) * fat_bytes;
     let data_offset = root_dir_offset + root_dir_sectors * u64::from(bps);
     Ok(Geometry {
         kind,

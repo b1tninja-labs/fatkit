@@ -61,3 +61,31 @@ fn walk_of_cross_linked_directories_reads_no_more_than_the_volume_holds() {
     let reads = vol.source().reads.get();
     assert!(reads < 200_000, "{reads} reads");
 }
+
+/// S7: with mirroring disabled (`BPB_ExtFlags` bit 7) only the FAT named in bits 0 to 3 is current.
+#[test]
+fn active_fat_is_the_one_read_when_mirroring_is_off() {
+    let mut img = Img::new(K::F32, 65_525, 1);
+    img.chain(&[3, 4]);
+    let file = img.short(b"DATA    BIN", 0x20, 3, 1024);
+    img.put_root(&[file]);
+    img.put_cluster(4, b"stale");
+    img.put_cluster(5, b"current");
+    // The second FAT says the file continues in cluster 5; the first still says 4.
+    let second = img.fat_off + u64::from(img.f.fatsz32) * 512;
+    img.src.patch(second + 3 * 4, &5u32.to_le_bytes());
+    img.src.patch(second + 5 * 4, &0x0FFF_FFFFu32.to_le_bytes());
+    img.src.patch(40, &0x0081u16.to_le_bytes());
+    let (data_off, root_off) = (img.data_off, img.root_off);
+
+    let vol = Volume::open(img.src).unwrap();
+    assert_eq!(vol.info().active_fat, Some(1));
+    assert_eq!(vol.geometry().fat_offset, second);
+    // The regions after the FATs do not move.
+    assert_eq!(vol.geometry().data_offset, data_off);
+    assert_eq!(vol.geometry().root_dir_offset, root_off);
+    let entry = vol.resolve("DATA.BIN").unwrap().unwrap();
+    let mut buf = [0u8; 1024];
+    assert_eq!(vol.read_file(&entry, 0, &mut buf).unwrap(), 1024);
+    assert_eq!(&buf[512..519], b"current");
+}

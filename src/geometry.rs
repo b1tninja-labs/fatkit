@@ -25,7 +25,8 @@ pub struct Geometry {
     pub bytes_per_sector: u32,
     /// Sectors per cluster (a power of two, 1 to 128).
     pub sectors_per_cluster: u32,
-    /// Byte offset of the first FAT.
+    /// Byte offset of the FAT that is read: the first one, or the active one when a FAT32 volume has
+    /// mirroring disabled (S7).
     pub fat_offset: u64,
     /// Size in bytes of one FAT as the BPB states it (it may exceed what the clusters need, S16).
     pub fat_bytes: u64,
