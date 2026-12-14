@@ -161,3 +161,18 @@ fn lookup_ignores_outer_spaces_and_trailing_periods() {
     assert_eq!(size("..."), None);
     assert_eq!(size(" "), None);
 }
+
+/// S29: searches are case-insensitive, accented characters included. Which form a lower-case sigma takes
+/// depends on its place in a word, so case must not be folded one whole string at a time.
+#[test]
+fn greek_sigma_is_matched_in_either_case() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    let sn = *b"GREEK~1    ";
+    let mut root = lfn_entries("ΟΔΟΣ", &sn);
+    root.push(img.short(&sn, 0x20, 0, 1));
+    img.put_root(&root);
+    let vol = Volume::open(img.src).unwrap();
+    for wanted in ["ΟΔΟΣ", "οδοσ", "οδος", "Οδος"] {
+        assert!(vol.resolve(wanted).unwrap().is_some(), "{wanted}");
+    }
+}

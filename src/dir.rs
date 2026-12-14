@@ -3,8 +3,8 @@
 //!
 //! Layout facts are `docs/sources.md` S19 to S22, S25 to S31. The caps below are this crate's
 //! policy except [`MAX_DIR_BYTES`], which S31 fixes. Names are compared case-insensitively over
-//! the long and the short name (S29); the comparison is Unicode lower-casing of the lossy
-//! decoding, a policy choice (D-F5).
+//! the long and the short name (S29); the comparison is Unicode lower-casing, character by
+//! character, of the lossy decoding, a policy choice (D-F5).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -106,15 +106,14 @@ impl Entry {
         let long = self.long.as_ref().map(LongName::to_string_lossy);
         let long = long.as_deref();
         let short = ShortName::from_raw(&self.short.name).to_ascii_lossy();
-        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
-        if long.is_some_and(|l| same(l, wanted)) || same(&short, wanted) {
+        if long.is_some_and(|l| same_name(l, wanted)) || same_name(&short, wanted) {
             return Some(Match::Exact);
         }
         // S28: outer spaces and trailing periods are ignored.
         let wanted = trim_name(wanted);
         let trimmed = !wanted.is_empty()
-            && (long.is_some_and(|l| same(trim_name(l), wanted))
-                || same(trim_name(&short), wanted));
+            && (long.is_some_and(|l| same_name(trim_name(l), wanted))
+                || same_name(trim_name(&short), wanted));
         trimmed.then_some(Match::Trimmed)
     }
 }
@@ -124,6 +123,17 @@ impl Entry {
 enum Match {
     Exact,
     Trimmed,
+}
+
+/// Case-insensitive equality (S29), folding one character at a time so that nothing depends on the
+/// neighbours, with the word-final sigma taken as a sigma.
+fn same_name(a: &str, b: &str) -> bool {
+    fn folded(name: &str) -> impl Iterator<Item = char> {
+        name.chars()
+            .flat_map(char::to_lowercase)
+            .map(|c| if c == 'ς' { 'σ' } else { c })
+    }
+    folded(a).eq(folded(b))
 }
 
 fn trim_name(name: &str) -> &str {
