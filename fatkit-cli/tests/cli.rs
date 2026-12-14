@@ -1151,3 +1151,24 @@ fn a_closed_pipe_is_not_a_panic() {
         .unwrap();
     assert_eq!(status.code(), Some(1));
 }
+
+#[test]
+fn an_argument_that_is_not_unicode_is_refused() {
+    #[cfg(unix)]
+    let odd = {
+        use std::os::unix::ffi::OsStringExt as _;
+        std::ffi::OsString::from_vec(vec![b'a', 0xFF])
+    };
+    #[cfg(windows)]
+    let odd = {
+        use std::os::windows::ffi::OsStringExt as _;
+        std::ffi::OsString::from_wide(&[u16::from(b'a'), 0xD800])
+    };
+    let out = Command::new(env!("CARGO_BIN_EXE_fatkit-cli"))
+        .arg("info")
+        .arg(odd)
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Unicode"));
+}

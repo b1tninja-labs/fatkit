@@ -41,7 +41,16 @@ use window::Window;
 const LS_MAX_ENTRIES: u64 = 100_000;
 
 fn main() -> ExitCode {
-    let result = args::parse(std::env::args().skip(1).collect()).and_then(|a| run(&a));
+    // `args` panics on an argument that is not Unicode
+    let result = std::env::args_os()
+        .skip(1)
+        .map(|a| {
+            a.into_string()
+                .map_err(|a| format!("argument {a:?} is not valid Unicode"))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .and_then(args::parse)
+        .and_then(|a| run(&a));
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
