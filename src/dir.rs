@@ -98,21 +98,36 @@ impl Entry {
         decode_timestamp(self.short.wrt_date, self.short.wrt_time, 0)
     }
 
-    fn matches(&self, wanted: &str) -> bool {
+    /// How well the entry answers to `wanted`, `None` when it does not.
+    fn matches(&self, wanted: &str) -> Option<Match> {
         if !matches!(self.class(), ShortClass::File | ShortClass::Directory) {
-            return false;
+            return None;
         }
-        let wanted = wanted.to_lowercase();
-        if let Some(long) = &self.long {
-            if long.to_string_lossy().to_lowercase() == wanted {
-                return true;
-            }
+        let long = self.long.as_ref().map(LongName::to_string_lossy);
+        let long = long.as_deref();
+        let short = ShortName::from_raw(&self.short.name).to_ascii_lossy();
+        let same = |a: &str, b: &str| a.to_lowercase() == b.to_lowercase();
+        if long.is_some_and(|l| same(l, wanted)) || same(&short, wanted) {
+            return Some(Match::Exact);
         }
-        ShortName::from_raw(&self.short.name)
-            .to_ascii_lossy()
-            .to_lowercase()
-            == wanted
+        // S28: outer spaces and trailing periods are ignored.
+        let wanted = trim_name(wanted);
+        let trimmed = !wanted.is_empty()
+            && (long.is_some_and(|l| same(trim_name(l), wanted))
+                || same(trim_name(&short), wanted));
+        trimmed.then_some(Match::Trimmed)
     }
+}
+
+/// How a name matched, best first.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Match {
+    Exact,
+    Trimmed,
+}
+
+fn trim_name(name: &str) -> &str {
+    name.trim_start_matches(' ').trim_end_matches([' ', '.'])
 }
 
 enum Place<'a, S: ByteSource> {
@@ -285,19 +300,29 @@ impl<S: ByteSource> Volume<S> {
         })
     }
 
-    /// Find `name` in `dir` (case-insensitive over the long and the short name, S29).
+    /// Find `name` in `dir` (case-insensitive over the long and the short name, S29). Leading spaces and
+    /// trailing spaces and periods are ignored (S28) when no entry matches the name as given.
     ///
     /// # Errors
     ///
     /// Any error of [`Volume::read_dir`] or of the walk over the directory.
     pub fn lookup(&self, dir: DirRef, name: &str) -> Result<Option<Entry>, Error> {
+        let mut best: Option<(Match, Entry)> = None;
         for item in self.read_dir(dir)? {
-            let e = item?;
-            if e.matches(name) {
-                return Ok(Some(e));
+            let e = match item {
+                Ok(e) => e,
+                // A weaker match already found stands, whatever is wrong further on.
+                Err(err) => return best.map_or(Err(err), |(_, e)| Ok(Some(e))),
+            };
+            match e.matches(name) {
+                Some(Match::Exact) => return Ok(Some(e)),
+                Some(rank) if best.as_ref().is_none_or(|(held, _)| rank < *held) => {
+                    best = Some((rank, e));
+                }
+                _ => {}
             }
         }
-        Ok(None)
+        Ok(best.map(|(_, e)| e))
     }
 
     /// Resolve a path from the root. Components are separated by `/` or `\`; empty and `.` components are

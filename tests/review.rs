@@ -137,3 +137,27 @@ fn lower_case_short_name_bytes_are_reported_as_illegal() {
     assert_eq!(name.as_bytes(), b"ReadMe.TXT");
     assert!(!fatkit::name::ShortName::from_raw(b"R\x82         ").has_illegal_bytes());
 }
+
+/// S28: leading and trailing spaces and trailing periods of a long name are ignored. An exact match
+/// still wins over one that needs them ignored.
+#[test]
+fn lookup_ignores_outer_spaces_and_trailing_periods() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    let (sn, dotted) = (*b"LONGNA~1TXT", *b"DOTTED~1   ");
+    let mut root = lfn_entries("Long Name.txt", &sn);
+    root.push(img.short(&sn, 0x20, 0, 1));
+    root.extend(lfn_entries("plain.", &dotted));
+    root.push(img.short(&dotted, 0x20, 0, 2));
+    root.push(img.short(b"PLAIN      ", 0x20, 0, 3));
+    img.put_root(&root);
+    let vol = Volume::open(img.src).unwrap();
+    let size = |path: &str| vol.resolve(path).unwrap().map(|e| e.size());
+    assert_eq!(size("long name.txt."), Some(1));
+    assert_eq!(size("  Long Name.txt . "), Some(1));
+    assert_eq!(size("LONGNA~1.TXT."), Some(1));
+    assert_eq!(size("plain."), Some(2));
+    assert_eq!(size("plain"), Some(3));
+    assert_eq!(size("Long  Name.txt"), None);
+    assert_eq!(size("..."), None);
+    assert_eq!(size(" "), None);
+}
