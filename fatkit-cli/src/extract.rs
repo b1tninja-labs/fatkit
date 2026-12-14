@@ -18,9 +18,41 @@ use crate::render;
 /// The most entries one extraction handles (policy).
 pub const MAX_EXTRACT_ENTRIES: u64 = 100_000;
 
-const RESERVED: [&str; 22] = [
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+/// Device names Windows may take for a device whatever follows the first dot, compared in ASCII upper case.
+/// Which of them a given Windows release honours differs; prefixing one that it does not costs only the prefix.
+const RESERVED: [&str; 32] = [
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    "CONIN$",
+    "CONOUT$",
+    "COM0",
+    "COM1",
+    "COM2",
+    "COM3",
+    "COM4",
+    "COM5",
+    "COM6",
+    "COM7",
+    "COM8",
+    "COM9",
+    "COM\u{b9}",
+    "COM\u{b2}",
+    "COM\u{b3}",
+    "LPT0",
+    "LPT1",
+    "LPT2",
+    "LPT3",
+    "LPT4",
+    "LPT5",
+    "LPT6",
+    "LPT7",
+    "LPT8",
+    "LPT9",
+    "LPT\u{b9}",
+    "LPT\u{b2}",
+    "LPT\u{b3}",
 ];
 
 /// One path component made safe to create on any common host file system. The result is never empty, `.` or `..`,
@@ -42,8 +74,8 @@ pub fn clean_component(name: &str) -> String {
     if s.is_empty() {
         return "_".to_string();
     }
-    let stem = s.split('.').next().unwrap_or("").to_ascii_uppercase();
-    if RESERVED.contains(&stem.as_str()) {
+    let stem = s.split('.').next().unwrap_or("").trim_end_matches(' ');
+    if RESERVED.contains(&stem.to_ascii_uppercase().as_str()) {
         s.insert(0, '_');
     }
     s
@@ -192,6 +224,20 @@ mod tests {
         assert_eq!(clean_component("trail. . "), "trail");
         assert_eq!(clean_component("esc\u{1b}[2J\n"), "esc_[2J_");
         for dev in ["CON", "con", "Nul.txt", "COM1", "lpt9.log", "AUX."] {
+            assert!(clean_component(dev).starts_with('_'), "{dev}");
+        }
+        // the superscript digits, the console handles, port 0, and a space before the extension
+        for dev in [
+            "COM\u{b9}",
+            "com\u{b2}.txt",
+            "LPT\u{b3}",
+            "COM0",
+            "lpt0.log",
+            "CONIN$",
+            "conout$.txt",
+            "NUL .txt",
+            "CON  .tar.gz",
+        ] {
             assert!(clean_component(dev).starts_with('_'), "{dev}");
         }
         assert_eq!(clean_component("CONSOLE"), "CONSOLE");
