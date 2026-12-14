@@ -106,8 +106,16 @@ impl Entry {
         let long = self.long.as_ref().map(LongName::to_string_lossy);
         let long = long.as_deref();
         let short = ShortName::from_raw(&self.short.name).to_ascii_lossy();
-        if long.is_some_and(|l| same_name(l, wanted)) || same_name(&short, wanted) {
+        if long.is_some_and(|l| same_name(l, wanted)) {
             return Some(Match::Exact);
+        }
+        if same_name(&short, wanted) {
+            // A `_` standing in for an OEM byte is not the name on the volume.
+            return Some(if self.short.name.is_ascii() {
+                Match::Exact
+            } else {
+                Match::Unmapped
+            });
         }
         // S28: outer spaces and trailing periods are ignored.
         let wanted = trim_name(wanted);
@@ -122,6 +130,7 @@ impl Entry {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Match {
     Exact,
+    Unmapped,
     Trimmed,
 }
 

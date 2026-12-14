@@ -176,3 +176,25 @@ fn greek_sigma_is_matched_in_either_case() {
         assert!(vol.resolve(wanted).unwrap().is_some(), "{wanted}");
     }
 }
+
+/// S29: names are unique in a directory, but showing an OEM byte as `_` is not one-to-one. A lookup must
+/// not take such a stand-in over an entry that really has that name.
+#[test]
+fn a_real_underscore_name_wins_over_an_unmapped_byte() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    let oem = img.short(b"\x82       TXT", 0x20, 0, 1);
+    let real = img.short(b"_       TXT", 0x20, 0, 2);
+    img.put_root(&[oem, real]);
+    let vol = Volume::open(img.src).unwrap();
+    assert_eq!(vol.resolve("_.txt").unwrap().unwrap().size(), 2);
+}
+
+/// The stand-in still finds its entry when nothing else has the name, so a listed name can be opened.
+#[test]
+fn a_listed_stand_in_name_can_be_looked_up() {
+    let mut img = Img::new(K::F16, 5000, 1);
+    let oem = img.short(b"\x82       TXT", 0x20, 0, 1);
+    img.put_root(&[oem]);
+    let vol = Volume::open(img.src).unwrap();
+    assert_eq!(vol.resolve("_.txt").unwrap().unwrap().size(), 1);
+}
