@@ -1,9 +1,10 @@
 # Publishing to crates.io
 
-Nothing here has been run. Nothing is published, `publish = false` is set in `fatkit/Cargo.toml` and in
-`fatkit-cli/Cargo.toml` exactly where it was, no tag has been pushed, and the owner has not made the decision to publish.
-This page prepares the setup so that a release is a tag push. The pattern is the one in `rdpkit`'s `docs/publishing.md`
-(its local branch), adapted for a workspace of two publishable crates.
+`fatkit` and `fatkit-cli` 0.1.0 are on crates.io (seen with `cargo info` on 2026-12-13). The owner removed
+`publish = false` on 2026-12-05. This page records the setup for later releases. It was written before the first
+publish; this repository holds no `v*` tag, and whether the trusted-publisher entries and the `release` environment
+exist has not been checked. The pattern is the one in `rdpkit`'s `docs/publishing.md`, adapted for a workspace of two
+publishable crates.
 
 Source for the Trusted Publishing facts: the crates.io page <https://crates.io/docs/trusted-publishing> as summarised
 in `rdpkit`'s page (read 2026-12-05); this session did not re-read it. Re-read it before relying on a detail, since
@@ -14,7 +15,7 @@ crates.io changes.
 | Member | Published? | Why |
 |---|---|---|
 | `fatkit` (root) | yes, first | the library: `no_std`, no dependencies, no `unsafe` |
-| `fatkit-cli` | yes, second | the tool; depends on `fatkit` by path today |
+| `fatkit-cli` | yes, second | the tool; depends on `fatkit` by version and path |
 | `fatkit-allocprobe` | **never** | holds the only `unsafe` in the repository (a counting global allocator) and exists to test the library; it stays `publish = false` permanently and is not a member of the workspace, so the release workflow cannot reach it |
 
 ## What `cargo package` ships (checked 2026-12-05)
@@ -40,33 +41,20 @@ so it is not the check) and the packaged crate **verifies** (it builds from its 
 - `tests/real_volume.rs` and `tests/common/real.rs` ship: they name no image and carry no volume content.
 - **`fatkit-cli` ships (10 files):** `src/`, `tests/cli.rs`, `README.md`, `Cargo.toml`, `Cargo.lock`.
 
-## The CLI cannot verify yet
+## Before a later release
 
-`fatkit-cli` depends on `fatkit = { version = "0.1.0", path = ".." }`: the version is in place beside the path, as
-publishing needs. `cargo package -p fatkit-cli` resolves that dependency from crates.io, where `fatkit` does not exist
-until the library is published, so it fails to verify (the exact error, 2026-12-05: "no matching package named fatkit found, location searched: crates.io index"); only its file list can be checked now, and it is clean. After
-the library's first publish, `cargo package -p fatkit-cli` is the check.
-
-## What must change before the first real publish (not changed yet)
-
-1. **Remove `publish = false`** from `fatkit/Cargo.toml` and `fatkit-cli/Cargo.toml` only when the owner says to publish.
-2. **Versions move together.** The workflow refuses a tag unless it equals both crates' `version`, and the `fatkit`
+1. **Versions move together.** The workflow refuses a tag unless it equals both crates' `version`, and the `fatkit`
    version in `fatkit-cli`'s dependency must be bumped with them.
-3. **Dev-only path dependencies.** None: the tests of both crates use no other crate. (`fatkit-allocprobe` depends on
-   `fatkit` by path, but it never publishes.)
+2. **Verify both packages** with `cargo package -p fatkit` and, once the new library version is on crates.io,
+   `cargo package -p fatkit-cli`.
 
-## One-time setup, in order (the owner, not an agent)
+## Trusted Publishing setup (the owner, not an agent)
 
-1. Check the names are still free on crates.io: `fatkit` and `fatkit-cli`. `PLAN.md` records `fatkit` free on 2026-12-04;
-   names are first come.
-2. Publish `fatkit` 0.1.0 once with an API token (`cargo login`, then `cargo publish -p fatkit`), made by the owner,
-   used from a terminal and never stored in a repository or given to an agent. Trusted Publishing needs the crate to
-   exist first. Then `fatkit-cli` the same way.
-3. On crates.io, for **each** of the two crates: Settings, Trusted Publishing, Add, GitHub: repository owner
+1. On crates.io, for **each** of the two crates: Settings, Trusted Publishing, Add, GitHub: repository owner
    `b1tninja-labs`, repository `fatkit`, workflow filename `release.yml`, environment `release`.
-4. On GitHub: Settings, Environments, New environment named `release`, with required reviewers and a tag rule. This is
+2. On GitHub: Settings, Environments, New environment named `release`, with required reviewers and a tag rule. This is
    the human gate before any release.
-5. Revoke the first API token on crates.io once Trusted Publishing works.
+3. Revoke any long-lived API token used for the first publish once Trusted Publishing works.
 
 ## A release
 
@@ -85,7 +73,4 @@ by this session. `ci.yml` still uses floating tags; pin them the same way when i
 ## What could not be verified here
 
 - That the pinned commits are the ones the tags name (no GitHub API call was made).
-- That crates.io accepts the manifests (no upload is attempted by design); `cargo package` accepted the library.
-- That `cargo package -p fatkit-cli` passes: it cannot until the dependency has a version and the library is on
-  crates.io. `cargo package --list -p fatkit-cli` works and is what the workflow runs.
-- The `release` environment, the trusted-publisher entries and the first publish do not exist yet.
+- That the `release` environment and the trusted-publisher entries exist.

@@ -38,4 +38,4 @@ options:  --offset N  --length N  (the volume inside a larger raw image)
 | Search by name (`find`), tree view, extraction of timestamps and attributes onto the extracted files | Not planned for the first release |
 | Writing, repair, format | Out of scope for this tool and for `fatkit` |
 
-`publish = false`: nothing here has been published.
+Install with `cargo install fatkit-cli`.

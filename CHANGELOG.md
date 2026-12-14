@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased (0.1.0, not published)
+## 0.1.0 (on crates.io, seen 2026-12-13)
 
 First usable version. Read-only FAT12, FAT16 and FAT32 volume reader:
 

@@ -15,8 +15,8 @@ outside the repository; never copy it in.
 
 `README.md` is also the crate's front page (`#![doc = include_str!]`), so its Rust code blocks are doctests (fence shell
 commands as `text`). `fatkit-cli/` is a separate workspace member (the only std I/O front end); `fatkit-allocprobe/` is
-excluded from the workspace and holds the only `unsafe`. `CHANGELOG.md` records the pre-MVP state. `publish = false`
-stays until the owner decides.
+excluded from the workspace and holds the only `unsafe`. `fatkit` and `fatkit-cli` 0.1.0 are published on crates.io (seen with `cargo info` on
+2026-12-13): a public API change must be semver-compatible or bump the version. `CHANGELOG.md` records what changed.
 
 ## Commands
 

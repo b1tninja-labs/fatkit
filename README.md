@@ -7,8 +7,13 @@ The crate owns no file, socket, clock or random source and contains no `unsafe` 
 never writes a volume, never trusts a size, count or cluster number from the image before checking it against the
 volume and a cap, and treats the `FSInfo` sector as hints only.
 
-`publish = false`: nothing has been published to crates.io and that is the owner's decision. This is a pre-MVP: see
-"Status" below before relying on it.
+Version 0.1.0 is on crates.io, as are its tool (`fatkit-cli`). It is an early release: see "Status" below before
+relying on it.
+
+```text
+cargo add fatkit
+cargo install fatkit-cli
+```
 
 ## Use
 
@@ -81,7 +86,7 @@ Checked against volumes the crate did not make:
 Not in this crate: exFAT (a different file system), writing, repair, partition tables, container formats, and any EFI
 path or GUID (those belong to other crates in the same stack).
 
-Missing for a first release: a volume written by Windows for FAT12 or FAT16; a shared file-system trait with the other
+Known gaps: a volume written by Windows for FAT12 or FAT16; a shared file-system trait with the other
 readers in the stack (the `Volume` API here is this crate's own); the owner's decision on lenient reading of volumes
 other drivers accept but the specification calls invalid (`ROADMAP.md`, D-F5); and the specification-text question
 below.

@@ -101,4 +101,4 @@ and `u32::MAX` (`fat.hostile.alloc`).
 | D-F4 | A file whose size field and chain length disagree: refuse, clamp to the chain and report, or return the size | open; default clamp and report |
 | D-F5 | Name semantics and tolerance: the OEM code page is the caller's input; case-insensitive comparison rules; lossy decode versus bytes; whether to accept what the text calls invalid but other drivers accept (over 32 KiB clusters, one FAT, non-512 sectors) | open; default strict, with a relaxed option later |
 | D-F6 | exFAT is a different crate (`exfatkit`); no exFAT code, row or detection here beyond refusing a volume that is not FAT | decided in `PLAN.md` |
-| D-F7 | `publish = false` stays until the owner decides | decided in `PLAN.md` |
+| D-F7 | Publishing: the owner decided on 2026-12-05 to remove `publish = false`; `fatkit` and `fatkit-cli` 0.1.0 are on crates.io. `fatkit-allocprobe` stays unpublished | decided |
