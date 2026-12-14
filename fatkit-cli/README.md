@@ -1,10 +1,11 @@
 # fatkit-cli
 
-A command-line tool to look inside a raw FAT12, FAT16 or FAT32 volume image without mounting it, built on
+A command-line tool to look inside a FAT12, FAT16 or FAT32 volume (a raw volume image, or a partition of a raw disk image or VHDX) without mounting it, built on
 [`fatkit`](..). The image is opened read-only through positioned reads and is never loaded whole. There is no command
-that writes to, repairs or formats a volume. No dependencies at all (arguments are parsed by hand).
+that writes to, repairs or formats a volume. Depends on `fatkit`, `diskkit` (partition tables) and `vhdkit` (VHDX); arguments are parsed by hand.
 
 ```text
+fatkit-cli partitions <image>               list the partitions of a raw disk image (GPT or MBR) or a VHDX
 fatkit-cli info    <image>                  type, geometry, serial number, label
 fatkit-cli ls      <image> [path]           list a directory; -r lists the whole tree
 fatkit-cli stat    <image> <path>           everything the volume records about one entry
@@ -12,11 +13,15 @@ fatkit-cli cat     <image> <path>           write a file to standard output
 fatkit-cli extract <image> <path> <dest>    copy a file or a directory tree to a new place on this machine
 
 options:  --offset N  --length N  (the volume inside a larger raw image)
-          --json                  (info, ls, stat)
+          --partition N           open partition N of a disk image (not with --offset or --length)
+          --json                  (partitions, info, ls, stat)
           -r, --recursive         (ls)
           --max-bytes N           (cat, extract: raise the output cap; K, M, G suffixes)
 ```
 
+- **Partitions** are numbered from 1; MBR logical partitions from 5; GPT partitions in the order of the used entries.
+  A VHDX log is replayed in memory and the file is not changed. A differencing VHDX, a hybrid MBR and an MBR on
+  4096-byte sectors are refused. A raw disk with 4096-byte sectors and an MBR is read as 512-byte blocks.
 - **Long names** are shown; a short alias is shown beside it as `[ALONGN~1.TXT]` (and as `short_name` in JSON).
 - **`--json`** prints one JSON value. Times are `YYYY-MM-DDThh:mm:ss` in the volume's local time (FAT stores no time
   zone); a missing time is `null`.
@@ -34,7 +39,7 @@ options:  --offset N  --length N  (the volume inside a larger raw image)
 |---|---|
 | `info`, `ls` (with `-r`), `stat`, `cat`, `extract`; human and JSON output; output cap with explicit raise; long names | **Done and tested** (`ROADMAP.md`, rows `fat.cli.*`; unit tests, tests that run the binary on a hand-built volume, and an env-gated test that extracts the dosfstools-made FAT12/16/32 volumes and compares every file) |
 | Never panics on hostile input; bounded output and memory | **Done**: about 400 one-byte-damaged volumes through `ls -r --json` and `extract` exit 0 or 1 |
-| Open a partition of a VHDX or a partitioned disk image by path | **Not done**: needs `vhdkit` and `diskkit`, separate repositories; a path dependency would break a clone of this repository, so it waits until they are published or vendored. Until then, `--offset` and `--length` with a raw volume |
+| Open a partition of a VHDX or a partitioned disk image (`partitions`, `--partition N`) | **Done and tested** (`ROADMAP.md`, `fat.cli.image`); in the repository, not yet in a released version |
 | Search by name (`find`), tree view, extraction of timestamps and attributes onto the extracted files | Not planned for the first release |
 | Writing, repair, format | Out of scope for this tool and for `fatkit` |
 

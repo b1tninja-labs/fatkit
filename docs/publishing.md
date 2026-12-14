@@ -15,7 +15,7 @@ crates.io changes.
 | Member | Published? | Why |
 |---|---|---|
 | `fatkit` (root) | yes, first | the library: `no_std`, no dependencies, no `unsafe` |
-| `fatkit-cli` | yes, second | the tool; depends on `fatkit` by version and path |
+| `fatkit-cli` | yes, second | the tool; depends on `fatkit` (version and path) and on `diskkit` and `vhdkit` from crates.io |
 | `fatkit-allocprobe` | **never** | holds the only `unsafe` in the repository (a counting global allocator) and exists to test the library; it stays `publish = false` permanently and is not a member of the workspace, so the release workflow cannot reach it |
 
 ## What `cargo package` ships (checked 2026-12-05)
@@ -39,7 +39,7 @@ so it is not the check) and the packaged crate **verifies** (it builds from its 
   is a judgment for the owner: it is the audit trail for every constant, but the licence question for the specification
   (`ROADMAP.md`, D-F1) is open, and removing it from `include` is a one-line change.
 - `tests/real_volume.rs` and `tests/common/real.rs` ship: they name no image and carry no volume content.
-- **`fatkit-cli` ships (10 files):** `src/`, `tests/cli.rs`, `README.md`, `Cargo.toml`, `Cargo.lock`.
+- **`fatkit-cli` ships:** `src/`, `tests/cli.rs`, `tests/common/vhdx.rs`, `README.md`, `Cargo.toml`, `Cargo.lock`.
 
 ## Before a later release
 

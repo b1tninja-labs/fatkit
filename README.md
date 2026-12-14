@@ -61,8 +61,8 @@ cargo run -p fatkit-cli -- cat     volume.img /EFI/Boot/bootx64.efi > bootx64.ef
 cargo run -p fatkit-cli -- extract volume.img /EFI ./efi-copy
 ```
 
-`--offset N --length N` selects a volume inside a larger raw disk image. The tool does not read partition tables or
-container formats such as VHDX.
+`--partition N` opens a partition of a raw GPT or MBR disk image or of a VHDX (`partitions <image>` lists them);
+`--offset N --length N` selects a volume by position. Partition support is newer than the released 0.1.0.
 
 ## Status
 
