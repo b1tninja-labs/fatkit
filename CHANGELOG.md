@@ -4,6 +4,9 @@
 
 Fixed:
 
+- a looping cluster chain was detected only after `cluster_count` visits, so a file reader repeated the same
+  data until then; the walk now finds a loop early (Brent's method, constant memory), after at most
+  `2 * max(tail, cycle) + cycle` clusters, and returns the same `Corrupt("cycle")`;
 - the active FAT of a FAT32 volume with mirroring off was ignored, so such a volume could return the wrong data;
   `Geometry::fat_offset` now points at the active FAT;
 - a tree walk over directories that share clusters could do unbounded work; directory slots are now limited to what
@@ -21,6 +24,7 @@ Fixed:
 
 Added:
 
+- `tests/fuzz.rs`: a deterministic seeded fuzz of open, walk, read and resolve (`FATKIT_FUZZ_ITERS` scales it);
 - tests from an audit of the obligation matrix (no change to the library's behaviour);
 - `FileReader` and `Volume::file_reader` (reading a file in order walks its chain once), `Volume::fat_media_matches`;
 - `fatkit-cli`: `partitions <image>` and `--partition N` open a partition of a raw GPT or MBR disk image or of a
