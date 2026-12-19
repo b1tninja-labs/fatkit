@@ -23,6 +23,9 @@ Added:
 
 - tests from an audit of the obligation matrix (no change to the library's behaviour);
 - `FileReader` and `Volume::file_reader` (reading a file in order walks its chain once), `Volume::fat_media_matches`;
+- `OpenOptions` and `Volume::open_with`: opt-in `strict(true)` (refuses a boot jump that is neither allowed form, a
+  cluster above 32 KiB and a media byte that differs from `FAT[0]`) and `recover_from_backup(true)` (when sector 0 is
+  bad, the FAT32 backup boot sector at sector 6; `Volume::boot_source` says which was used). `Volume::open` is unchanged;
 - `fatkit-cli`: `partitions <image>` and `--partition N` open a partition of a raw GPT or MBR disk image or of a
   VHDX. New dependencies of the tool only: `diskkit` 0.1 and `vhdkit` 0.1 (Apache-2.0).
 

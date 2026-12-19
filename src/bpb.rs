@@ -90,11 +90,8 @@ pub fn parse_with<S: ByteSource + ?Sized>(
         return Err(err);
     }
     for bps in SECTOR_SIZES {
-        // A source too short to hold the candidate is skipped, not an error: the read is bounded.
+        // One 512-byte read per candidate; a source too short for it fails the read and is skipped.
         let at = u64::from(BACKUP_SECTOR) * u64::from(bps);
-        if at + 512 > src.len() {
-            continue;
-        }
         if let Ok(parsed) = parse_at(src, at, Some(bps), strict) {
             return Ok((
                 parsed,

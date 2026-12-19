@@ -397,6 +397,17 @@ fn a_backup_must_be_fat32_with_sector_6_in_its_reserved_area() {
         open(&s, &RECOVER).err(),
         Some(Error::Invalid("boot sector signature"))
     );
+    // ... also when its reserved area does reach sector 6, so that only the kind can refuse it
+    let mut f = f16();
+    f.rsvd = 8;
+    f.tot16 -= 7; // the same 5000 clusters
+    assert!(open(&f.source(), &OpenOptions::new()).is_ok());
+    let mut s = Sparse::new(f.total_sectors() * 512, vec![0; 512]);
+    s.patch(6 * 512, &f.sector());
+    assert_eq!(
+        open(&s, &RECOVER).err(),
+        Some(Error::Invalid("boot sector signature"))
+    );
     // a FAT32 whose reserved area ends at or before sector 6 cannot hold a copy at sector 6
     for rsvd in [6u16, 3] {
         let mut g = f32();
