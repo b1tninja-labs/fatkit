@@ -202,13 +202,17 @@ fn eoc_invalid_entries_in_chain_are_corruption() {
 fn walk_self_loop_is_a_cycle() {
     let (g, mut img) = fat16();
     set16(&mut img, &g, 5, 5);
-    let walk = collect(&img, &g, 5);
-    // 100 visits of cluster 5 are allowed by the count; the 101st is the cycle.
-    assert_eq!(walk.len(), 101);
-    assert!(walk[..100].iter().all(|r| *r == Ok(5)));
-    assert_eq!(walk[100], Err(Error::Corrupt("cycle")));
+    // Brent: the first cluster is the mark, and the next visit of it is the cycle. The repeat is not yielded.
+    assert_eq!(
+        collect(&img, &g, 5),
+        vec![Ok(5), Err(Error::Corrupt("cycle"))]
+    );
     assert_eq!(
         chain::chain_len(&img[..], &g, 5),
+        Err(Error::Corrupt("cycle"))
+    );
+    assert_eq!(
+        chain::cluster_at(&img[..], &g, 5, 50),
         Err(Error::Corrupt("cycle"))
     );
 }
@@ -218,27 +222,95 @@ fn walk_two_cycle_is_a_cycle() {
     let (g, mut img) = fat16();
     set16(&mut img, &g, 6, 7);
     set16(&mut img, &g, 7, 6);
-    let walk = collect(&img, &g, 6);
-    assert_eq!(walk.len(), 101);
-    assert_eq!(walk[100], Err(Error::Corrupt("cycle")));
-    assert_eq!(walk[0], Ok(6));
-    assert_eq!(walk[1], Ok(7));
-    assert_eq!(walk[2], Ok(6));
+    assert_eq!(
+        collect(&img, &g, 6),
+        vec![Ok(6), Ok(7), Err(Error::Corrupt("cycle"))]
+    );
 }
 
 #[test]
 fn walk_loop_onto_earlier_cluster_is_a_cycle() {
     let (g, mut img) = fat16();
-    // 2 -> 3 -> 4 -> 5 -> 3: a tail then a loop.
+    // 2 -> 3 -> 4 -> 5 -> 3: a tail then a loop (the rho shape).
     set16(&mut img, &g, 2, 3);
     set16(&mut img, &g, 3, 4);
     set16(&mut img, &g, 4, 5);
     set16(&mut img, &g, 5, 3);
     let walk = collect(&img, &g, 2);
-    assert_eq!(walk.len(), 101);
-    assert_eq!(walk[100], Err(Error::Corrupt("cycle")));
-    let oks = walk.iter().filter(|r| r.is_ok()).count();
-    assert_eq!(oks, 100);
+    // The mark moves to 2, then 4; the walk is stopped when 4 comes round again.
+    assert_eq!(
+        walk,
+        vec![
+            Ok(2),
+            Ok(3),
+            Ok(4),
+            Ok(5),
+            Ok(3),
+            Err(Error::Corrupt("cycle"))
+        ]
+    );
+}
+
+/// Link `tail` clusters from 2 into a loop of `cycle` clusters and walk it; returns the clusters yielded
+/// before the error, after checking that the error is the cycle.
+fn looping_walk(tail: u32, cycle: u32) -> u32 {
+    let count = 1000;
+    let g = geom(Kind::Fat16, count, 8);
+    let mut img = image(&g);
+    let total = tail + cycle;
+    for i in 0..total {
+        let next = if i + 1 == total { 2 + tail } else { 3 + i };
+        set16(&mut img, &g, 2 + i, u16::try_from(next).unwrap());
+    }
+    let walk = collect(&img, &g, 2);
+    assert_eq!(walk.last(), Some(&Err(Error::Corrupt("cycle"))));
+    let yielded = u32::try_from(walk.len() - 1).unwrap();
+    assert!(walk[..walk.len() - 1].iter().all(Result::is_ok));
+    // The walk follows the chain in order up to the stop, so a repeat can only be a loop cluster coming round.
+    for (i, r) in walk[..walk.len() - 1].iter().enumerate() {
+        let i = u32::try_from(i).unwrap();
+        let want = if i < total {
+            2 + i
+        } else {
+            2 + tail + (i - tail) % cycle
+        };
+        assert_eq!(*r, Ok(want));
+    }
+    yielded
+}
+
+#[test]
+fn walk_cycle_is_found_within_a_bound_of_tail_and_cycle() {
+    // At most 2 * max(tail, cycle) + cycle clusters are yielded (and always fewer than the volume's 1000).
+    for tail in [0, 1, 2, 3, 7, 31, 100, 300] {
+        for cycle in [1, 2, 3, 5, 16, 64, 200] {
+            let yielded = looping_walk(tail, cycle);
+            let bound = 2 * tail.max(cycle) + cycle;
+            assert!(
+                yielded <= bound,
+                "tail {tail} cycle {cycle}: {yielded} yielded, bound {bound}"
+            );
+        }
+    }
+}
+
+#[test]
+fn walk_long_valid_chain_is_never_taken_for_a_cycle() {
+    // Distinct clusters never equal the mark: a chain through every even cluster, then every odd one.
+    let count = 20_000_u32;
+    let g = geom(Kind::Fat16, count, 79);
+    let mut img = image(&g);
+    let order: Vec<u32> = (2..=count + 1)
+        .filter(|n| n % 2 == 0)
+        .chain((2..=count + 1).filter(|n| n % 2 == 1))
+        .collect();
+    for w in order.windows(2) {
+        set16(&mut img, &g, w[0], u16::try_from(w[1]).unwrap());
+    }
+    set16(&mut img, &g, *order.last().unwrap(), 0xFFFF);
+    let walked: Vec<u32> = Chain::new(&img[..], &g, 2).map(Result::unwrap).collect();
+    assert_eq!(walked, order);
+    assert_eq!(chain::chain_len(&img[..], &g, 2), Ok(count));
 }
 
 #[test]

@@ -4,9 +4,13 @@
 //! cluster); anything it does not list is [`Link::Invalid`] here, and a chain that reaches a free,
 //! bad or invalid entry is corruption, never read through (S34: that policy is this crate's).
 //!
-//! The walk keeps no record of the clusters it has seen. No chain can legitimately visit more than
-//! `cluster_count` distinct clusters, so counting visits and failing when the count would pass
-//! `cluster_count` detects every cycle (pigeonhole) in constant memory.
+//! The walk keeps no record of the clusters it has seen. A loop is found early with Brent's method: one
+//! remembered cluster (the mark) is replaced at positions 1, 2, 4, 8, ... and a cluster equal to the mark
+//! is a cycle. A chain whose clusters are all distinct never equals the mark, so no valid chain is
+//! refused. A chain with `tail` clusters before a loop of `cycle` clusters is refused after at most
+//! `2 * max(tail, cycle) + cycle` clusters have been yielded, and never yields the repeated cluster.
+//! No chain can legitimately visit more than `cluster_count` distinct clusters, so counting visits
+//! and failing when the count would pass `cluster_count` stays as the backstop (pigeonhole).
 
 use crate::fat;
 use crate::geometry::{Geometry, Kind};
@@ -86,7 +90,7 @@ enum State {
 ///
 /// A first cluster of 0 is an empty chain (S14). The cluster holding the end-of-chain mark is
 /// yielded, then the walk ends. A first cluster outside the data area, a free, bad or invalid entry,
-/// or more visits than the volume has clusters (a cycle) yields one [`Error::Corrupt`] (or the
+/// or a cluster seen before (a cycle) yields one [`Error::Corrupt`] (or the
 /// error of a failed read) and then the walk ends. A cluster's own FAT entry is read only when the walk
 /// is asked for the cluster after it.
 #[derive(Debug)]
@@ -95,6 +99,11 @@ pub struct Chain<'a, S: ?Sized> {
     geometry: Geometry,
     state: State,
     visited: u32,
+    /// Brent's mark: a cluster yielded earlier (0 before the first).
+    mark: u32,
+    /// Visits since the mark was set, and how many make the next mark due.
+    since: u32,
+    window: u32,
 }
 
 impl<'a, S: ByteSource + ?Sized> Chain<'a, S> {
@@ -106,6 +115,9 @@ impl<'a, S: ByteSource + ?Sized> Chain<'a, S> {
             geometry: *geometry,
             state: State::Start(first),
             visited: 0,
+            mark: 0,
+            since: 0,
+            window: 1,
         }
     }
 
@@ -114,7 +126,17 @@ impl<'a, S: ByteSource + ?Sized> Chain<'a, S> {
         if self.visited >= self.geometry.cluster_count {
             return Err(Error::Corrupt("cycle"));
         }
+        // Brent: equal to the mark means the chain came back to a cluster it already yielded.
+        if cluster == self.mark {
+            return Err(Error::Corrupt("cycle"));
+        }
         self.visited += 1;
+        self.since += 1;
+        if self.since >= self.window {
+            self.mark = cluster;
+            self.since = 0;
+            self.window = self.window.saturating_mul(2);
+        }
         self.state = State::After(cluster);
         Ok(cluster)
     }
