@@ -188,3 +188,37 @@ fn volume_open_list_stat_read() {
         assert_eq!(&b[..3], b"abc");
     }
 }
+
+#[test]
+fn file_reader_over_a_looping_chain_stops_after_a_few_clusters_of_output() {
+    // A file that claims 2 MiB sits on a 3-cluster loop 9 -> 5 -> 12 -> 5 (tail 1, cycle 2) of a
+    // 5000-cluster volume. The pigeonhole bound alone would let the reader repeat these three clusters about
+    // 5000 times; Brent stops it after at most 2 * max(1, 2) + 2 = 6 clusters of output.
+    let mut img = Img::new(K::F16, 5000, 1);
+    img.set_fat(9, 5);
+    img.set_fat(5, 12);
+    img.set_fat(12, 5);
+    let e = img.short(b"LOOP    BIN", 0x20, 9, 2 << 20);
+    img.put_root(&[e]);
+    let vol = Volume::open(img.src).unwrap();
+    let e = vol.resolve("loop.bin").unwrap().unwrap();
+    let mut reader = vol.file_reader(&e).unwrap();
+    let mut buf = vec![0u8; 512];
+    let mut clusters = 0;
+    let err = loop {
+        match reader.read(&mut buf) {
+            Ok(0) => panic!("a looping chain must not end cleanly"),
+            Ok(n) => {
+                assert_eq!(n, 512);
+                clusters += 1;
+            }
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(err, fatkit::Error::Corrupt("cycle"));
+    assert!(clusters <= 6, "{clusters} clusters of output");
+    assert_eq!(
+        vol.file_report(&e).unwrap_err(),
+        fatkit::Error::Corrupt("cycle")
+    );
+}
