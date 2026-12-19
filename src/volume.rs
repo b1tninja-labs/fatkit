@@ -5,9 +5,9 @@
 //! writes, owns no I/O, and treats every number in the image as untrusted. Directory traversal
 //! is in [`crate::dir`], file reads in [`crate::file`].
 
-use crate::bpb::{self, Parsed};
+use crate::bpb::{self, BootSource, Parsed};
 use crate::fsinfo::{self, FsInfo};
-use crate::{ByteSource, Error, Geometry, fat};
+use crate::{ByteSource, Error, Geometry, OpenOptions, fat};
 
 /// A directory, named by where its entries live.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,6 +23,7 @@ pub struct DirRef {
 pub struct Volume<S> {
     pub(crate) src: S,
     pub(crate) parsed: Parsed,
+    boot_source: BootSource,
 }
 
 impl<S: ByteSource> Volume<S> {
@@ -33,7 +34,33 @@ impl<S: ByteSource> Volume<S> {
     /// Whatever [`bpb::parse`] returns.
     pub fn open(src: S) -> Result<Self, Error> {
         let parsed = bpb::parse(&src)?;
-        Ok(Self { src, parsed })
+        Ok(Self {
+            src,
+            parsed,
+            boot_source: BootSource::Primary,
+        })
+    }
+
+    /// Open the volume held by `src` with the opt-in behaviour of `options` (`fat.open.strict`,
+    /// `fat.open.backup`). With [`OpenOptions::new`] this is [`Volume::open`].
+    ///
+    /// # Errors
+    ///
+    /// Whatever [`bpb::parse_with`] returns.
+    pub fn open_with(src: S, options: &OpenOptions) -> Result<Self, Error> {
+        let (parsed, boot_source) = bpb::parse_with(&src, options)?;
+        Ok(Self {
+            src,
+            parsed,
+            boot_source,
+        })
+    }
+
+    /// Where the boot sector this volume was opened from came from: sector 0, or the backup boot
+    /// sector (only possible after [`OpenOptions::recover_from_backup`]).
+    #[must_use]
+    pub const fn boot_source(&self) -> BootSource {
+        self.boot_source
     }
 
     /// The validated geometry.

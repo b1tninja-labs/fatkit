@@ -14,6 +14,7 @@ pub mod geometry;
 pub mod le;
 pub mod lfn;
 pub mod name;
+pub mod options;
 pub mod source;
 pub mod time;
 pub mod volume;
@@ -22,6 +23,7 @@ mod error;
 
 pub use error::Error;
 pub use geometry::{Geometry, Kind};
+pub use options::OpenOptions;
 pub use source::ByteSource;
 
 /// The name of this crate, as Cargo knows it.

@@ -7,7 +7,27 @@
 //! `policy` below and listed in `ROADMAP.md` (D-F3, D-F5).
 
 use crate::le::{u8_at, u16_at, u32_at};
-use crate::{ByteSource, Error, Geometry, Kind};
+use crate::{ByteSource, Error, Geometry, Kind, OpenOptions, fat};
+
+/// Where the boot sector that was used came from (`fat.open.backup`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BootSource {
+    /// Sector 0, as for every volume opened without the backup option.
+    Primary,
+    /// The backup boot sector at this sector number (the text says systems look at sector 6).
+    Backup {
+        /// Zero-based sector number of the volume where the backup was read.
+        sector: u32,
+    },
+}
+
+/// The sector the text says systems are "hard wired" to check when sector 0 is unreadable (S35).
+const BACKUP_SECTOR: u32 = 6;
+/// The sector sizes the text allows (S3), tried in turn because sector 0 cannot say which applies.
+const SECTOR_SIZES: [u32; 4] = [512, 1024, 2048, 4096];
+/// The largest cluster the text does not call unusable: 32 KiB (S3).
+const MAX_CLUSTER_BYTES: u32 = 32 * 1024;
 
 /// Everything the boot sector says that is not part of [`Geometry`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,23 +59,87 @@ pub struct Parsed {
 /// larger than the source (S9; `policy` D-F3: refuse); [`Error::Unsupported`] for a non-zero
 /// FAT32 version (S7).
 pub fn parse<S: ByteSource + ?Sized>(src: &S) -> Result<Parsed, Error> {
+    parse_at(src, 0, None, false)
+}
+
+/// Like [`parse`], with the opt-in behaviour of [`OpenOptions`] (`fat.open.strict`,
+/// `fat.open.backup`), and the answer to where the boot sector came from.
+///
+/// With neither option set this is [`parse`] and the source is [`BootSource::Primary`]. With
+/// `recover_from_backup`, only a sector 0 that fails with [`Error::Invalid`] or [`Error::Source`]
+/// leads to the backup: the sector at number 6 (S35), tried at each of the four sector sizes, and
+/// accepted only if it is a FAT32 boot sector that passes the same validation (strict when asked),
+/// whose own sector size is the one it was found by, and whose reserved area contains sector 6.
+/// When no candidate qualifies, the error of sector 0 is returned.
+///
+/// # Errors
+///
+/// As [`parse`]; in strict mode also [`Error::Invalid`] for a cluster above 32 KiB (S3), a
+/// `BS_jmpBoot` that is neither allowed form (S2) and a `BPB_Media` that differs from the low byte
+/// of `FAT[0]` (S3, S15).
+pub fn parse_with<S: ByteSource + ?Sized>(
+    src: &S,
+    options: &OpenOptions,
+) -> Result<(Parsed, BootSource), Error> {
+    let strict = options.is_strict();
+    let err = match parse_at(src, 0, None, strict) {
+        Ok(parsed) => return Ok((parsed, BootSource::Primary)),
+        Err(e) => e,
+    };
+    if !options.is_recover_from_backup() || !matches!(err, Error::Invalid(_) | Error::Source) {
+        return Err(err);
+    }
+    for bps in SECTOR_SIZES {
+        // One 512-byte read per candidate; a source too short for it fails the read and is skipped.
+        let at = u64::from(BACKUP_SECTOR) * u64::from(bps);
+        if let Ok(parsed) = parse_at(src, at, Some(bps), strict) {
+            return Ok((
+                parsed,
+                BootSource::Backup {
+                    sector: BACKUP_SECTOR,
+                },
+            ));
+        }
+    }
+    Err(err)
+}
+
+/// Decode the boot sector at byte `at`. `backup` is `Some(bps)` for a backup candidate, which must be a
+/// FAT32 boot sector with sector size `bps` and sector 6 inside its reserved area.
+fn parse_at<S: ByteSource + ?Sized>(
+    src: &S,
+    at: u64,
+    backup: Option<u32>,
+    strict: bool,
+) -> Result<Parsed, Error> {
     let mut sec = [0u8; 512];
-    src.read_at(0, &mut sec)?;
+    src.read_at(at, &mut sec)?;
     // S8: bytes 510 and 511 hold 0x55 0xAA whatever the sector size is.
     if sec[510] != 0x55 || sec[511] != 0xAA {
         return Err(Error::Invalid("boot sector signature"));
     }
+    // strict, S2: the jump instruction has two allowed forms.
+    if strict && !(sec[0] == 0xEB && sec[2] == 0x90 || sec[0] == 0xE9) {
+        return Err(Error::Invalid("boot jump instruction"));
+    }
     let bps = u32::from(u16_at(&sec, 11)?);
-    if !matches!(bps, 512 | 1024 | 2048 | 4096) {
+    if !matches!(bps, 512 | 1024 | 2048 | 4096) || backup.is_some_and(|b| b != bps) {
         return Err(Error::Invalid("bytes per sector"));
     }
     let spc = u32::from(u8_at(&sec, 13)?);
     if !(1..=128).contains(&spc) || !spc.is_power_of_two() {
         return Err(Error::Invalid("sectors per cluster"));
     }
+    // strict, S3: more than 32 KiB per cluster "should never be used" and "do not work properly".
+    if strict && bps * spc > MAX_CLUSTER_BYTES {
+        return Err(Error::Invalid("bytes per cluster above 32 KiB"));
+    }
     let rsvd = u32::from(u16_at(&sec, 14)?);
     if rsvd == 0 {
         return Err(Error::Invalid("reserved sector count"));
+    }
+    if backup.is_some() && rsvd <= BACKUP_SECTOR {
+        return Err(Error::Invalid("backup boot sector outside reserved area"));
     }
     let num_fats = u32::from(u8_at(&sec, 16)?);
     if num_fats == 0 {
@@ -125,7 +209,15 @@ pub fn parse<S: ByteSource + ?Sized>(src: &S) -> Result<Parsed, Error> {
         Kind::Fat32 => tail_fat32(&sec, &c)?,
     };
 
+    if backup.is_some() && kind != Kind::Fat32 {
+        return Err(Error::Invalid("backup boot sector of a non-FAT32 volume"));
+    }
+
     let geometry = build_geometry(kind, &c, &tail, (bps, spc, fat_sz), root_dir_sectors)?;
+    // strict, S3: the media byte must also be the low byte of FAT[0].
+    if strict && fat::entry(src, &geometry, 0)? & 0xFF != u32::from(media) {
+        return Err(Error::Invalid("media byte differs from FAT[0]"));
+    }
     Ok(Parsed {
         geometry,
         active_fat: tail.active_fat,
