@@ -1,6 +1,7 @@
 # Publishing to crates.io
 
-`fatkit` and `fatkit-cli` 0.1.0 are on crates.io (seen with `cargo info` on 2026-12-13). The owner removed
+`fatkit` and `fatkit-cli` 0.1.1 are on crates.io (built from `f302aaf`, seen with `cargo info` on 2026-12-25;
+0.1.0 was published first). The owner removed
 `publish = false` on 2026-12-05. This page records the setup for later releases. It was written before the first
 publish; this repository holds no `v*` tag. The GitHub `release` environment exists (required reviewer, tags `v*` only;
 checked 2026-12-13). Whether the trusted-publisher entries exist on crates.io has not been checked. The pattern is the one in `rdpkit`'s `docs/publishing.md`, adapted for a workspace of two

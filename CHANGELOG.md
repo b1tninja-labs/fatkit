@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1
+## 0.1.1 (on crates.io, built from f302aaf, seen 2026-12-25)
 
 Fixed:
 
@@ -33,7 +33,7 @@ Added:
 - `fatkit-cli`: `partitions <image>` and `--partition N` open a partition of a raw GPT or MBR disk image or of a
   VHDX. New dependencies of the tool only: `diskkit` 0.1 and `vhdkit` 0.1 (Apache-2.0).
 
-## 0.1.0 (on crates.io, seen 2026-12-13)
+## 0.1.0
 
 First usable version. Read-only FAT12, FAT16 and FAT32 volume reader:
 
