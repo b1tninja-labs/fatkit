@@ -822,12 +822,13 @@ fn a_failed_bulk_read_leaves_no_stale_window_or_chunk_behind() {
     let got: Vec<_> = chain::Chain::new(vol.source(), &g, 2).collect();
     assert_eq!(got, [Ok(2), Ok(400), Ok(5), Ok(6)]);
 
-    // A directory in clusters 5, 9, 12, 9, ...: cluster 12 cannot be read in bulk. The chain comes back to
-    // cluster 9, whose chunk was the last one held before the failed read.
+    // A directory in clusters 5, 9, 10, 9, ...: the second chunk of cluster 9 and the whole of cluster 10 cannot
+    // be read in bulk. The chain comes back to cluster 9, whose first chunk was the last one held before the
+    // failed reads.
     let mut img = Img::new(K::F16, 4_100, 1);
-    img.chain(&[5, 9, 12]);
-    img.set_fat(12, 9);
-    for (i, c) in [5u32, 9, 12].iter().enumerate() {
+    img.chain(&[5, 9, 10]);
+    img.set_fat(10, 9);
+    for (i, c) in [5u32, 9, 10].iter().enumerate() {
         let f: Vec<[u8; 32]> = (0..16)
             .map(|k| img.short(&name_of(i as u32 * 16 + k), 0x20, 0, k))
             .collect();
@@ -836,8 +837,8 @@ fn a_failed_bulk_read_leaves_no_stale_window_or_chunk_behind() {
     let mem = dense(&img);
     let src = NoBig {
         inner: &mem,
-        lo: img.cluster_off(12),
-        hi: img.cluster_off(12) + 512,
+        lo: img.cluster_off(9) + CHUNK,
+        hi: img.cluster_off(10) + 512,
         max: 32,
     };
     let vol = Volume::open(&src).unwrap();
