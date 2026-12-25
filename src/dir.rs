@@ -160,6 +160,12 @@ fn trim_name(name: &str) -> &str {
     name.trim_start_matches(' ').trim_end_matches([' ', '.'])
 }
 
+/// The most bytes of directory entries one source read fetches. A fixed-size buffer in the iterator, never
+/// sized from the volume: 8 entries. (A bigger buffer is a bigger frame for each level of a tree walk.)
+const DIR_CHUNK_BYTES: usize = 256;
+
+// The chain variant holds a FAT window; the iterator is a fixed-size value either way.
+#[allow(clippy::large_enum_variant)]
 enum Place<'a, S: ByteSource> {
     Fixed {
         offset: u64,
@@ -181,14 +187,22 @@ pub struct DirIter<'a, S: ByteSource> {
     is_root: bool,
     asm: Assembler,
     done: bool,
+    /// Directory bytes read ahead: `chunk_len` bytes from the source offset `chunk_off` (0: none).
+    chunk: [u8; DIR_CHUNK_BYTES],
+    chunk_off: u64,
+    chunk_len: usize,
+    /// Slots below this are read one at a time: a read of a chunk over them failed.
+    solo_until: u64,
 }
 
 impl<S: ByteSource> DirIter<'_, S> {
+    #[allow(clippy::cast_possible_truncation)] // offsets into the chunk, under DIR_CHUNK_BYTES
     fn next_slot(&mut self) -> Result<Option<[u8; ENTRY_SIZE]>, Error> {
         // S31: no directory is larger than MAX_DIR_BYTES; hitting that size is only an error if more follows.
         let over = self.slot * ENTRY_SIZE as u64 >= MAX_DIR_BYTES;
         let geo = self.vol.geometry();
-        let off = match &mut self.place {
+        // The offset of this slot and how many slots from it lie in one run of the source.
+        let (off, run) = match &mut self.place {
             Place::Fixed { offset, bytes } => {
                 let rel = self.slot * ENTRY_SIZE as u64;
                 if rel + ENTRY_SIZE as u64 > *bytes {
@@ -197,7 +211,7 @@ impl<S: ByteSource> DirIter<'_, S> {
                 if over {
                     return Err(Error::Limit("directory size"));
                 }
-                *offset + rel
+                (*offset + rel, (*bytes - rel) / ENTRY_SIZE as u64)
             }
             Place::Chain {
                 chain,
@@ -220,14 +234,50 @@ impl<S: ByteSource> DirIter<'_, S> {
                     return Err(Error::Limit("directory size"));
                 }
                 let o = *base + *within;
+                let run = (geo.cluster_bytes() - *within) / ENTRY_SIZE as u64;
                 *within += ENTRY_SIZE as u64;
-                o
+                (o, run)
             }
         };
         let mut buf = [0u8; ENTRY_SIZE];
-        self.vol.src.read_at(off, &mut buf)?;
+        if self.chunk_len > 0
+            && off >= self.chunk_off
+            && off + ENTRY_SIZE as u64 <= self.chunk_off + self.chunk_len as u64
+        {
+            let i = (off - self.chunk_off) as usize;
+            buf.copy_from_slice(&self.chunk[i..i + ENTRY_SIZE]);
+        } else {
+            self.fetch(off, run, &mut buf)?;
+        }
         self.slot += 1;
         Ok(Some(buf))
+    }
+
+    /// Read the slot at `off`, and as many of the `run` slots that follow it as one chunk holds. A chunk is
+    /// never longer than the directory limit, the run or the source, so it holds only slots that are read
+    /// next in any case; when it cannot be read the slot alone is, so that an error is the error of that
+    /// slot's own bytes and slots before it are still returned.
+    #[allow(clippy::cast_possible_truncation)] // `n` is at most DIR_CHUNK_BYTES / ENTRY_SIZE
+    fn fetch(&mut self, off: u64, run: u64, buf: &mut [u8; ENTRY_SIZE]) -> Result<(), Error> {
+        self.chunk_len = 0;
+        let entry = ENTRY_SIZE as u64;
+        let mut n = run
+            .min((DIR_CHUNK_BYTES as u64) / entry)
+            .min(MAX_DIR_BYTES / entry - self.slot);
+        if self.slot < self.solo_until {
+            n = 1;
+        }
+        if n > 1 {
+            let bytes = n as usize * ENTRY_SIZE;
+            if self.vol.src.read_at(off, &mut self.chunk[..bytes]).is_ok() {
+                self.chunk_off = off;
+                self.chunk_len = bytes;
+                buf.copy_from_slice(&self.chunk[..ENTRY_SIZE]);
+                return Ok(());
+            }
+            self.solo_until = self.slot + n;
+        }
+        self.vol.src.read_at(off, buf)
     }
 
     fn step(&mut self) -> Result<Option<Entry>, Error> {
@@ -334,6 +384,10 @@ impl<S: ByteSource> Volume<S> {
             is_root: dir.is_root,
             asm: Assembler::new(),
             done: false,
+            chunk: [0; DIR_CHUNK_BYTES],
+            chunk_off: 0,
+            chunk_len: 0,
+            solo_until: 0,
         })
     }
 

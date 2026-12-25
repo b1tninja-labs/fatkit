@@ -84,23 +84,116 @@ pub fn entry<S: ByteSource + ?Sized>(
         .fat_offset
         .checked_add(within)
         .ok_or(Error::Invalid("fat entry offset"))?;
-    match geometry.kind {
+    // The width is 2 or 4.
+    #[allow(clippy::cast_possible_truncation)]
+    let width = read_width(geometry.kind) as usize;
+    let mut word = [0_u8; 4];
+    source.read_at(at, &mut word[..width])?;
+    Ok(decode(geometry.kind, n, word))
+}
+
+/// The value of the entry for cluster `n` from the bytes read at its offset (S12, S13).
+const fn decode(kind: Kind, n: u32, word: [u8; 4]) -> u32 {
+    match kind {
         Kind::Fat12 => {
-            let mut word = [0_u8; 2];
-            source.read_at(at, &mut word)?;
-            let word = u32::from(u16::from_le_bytes(word));
-            Ok(if n & 1 == 1 { word >> 4 } else { word & 0x0FFF })
+            let word = u16::from_le_bytes([word[0], word[1]]) as u32;
+            if n & 1 == 1 { word >> 4 } else { word & 0x0FFF }
         }
-        Kind::Fat16 => {
-            let mut word = [0_u8; 2];
-            source.read_at(at, &mut word)?;
-            Ok(u32::from(u16::from_le_bytes(word)))
+        Kind::Fat16 => u16::from_le_bytes([word[0], word[1]]) as u32,
+        Kind::Fat32 => u32::from_le_bytes(word) & FAT32_ENTRY_MASK,
+    }
+}
+
+/// The aligned span of FAT bytes one [`FatWindow`] read starts at a multiple of.
+const WINDOW_SPAN: u64 = 128;
+/// What a window holds: the span plus the bytes of an entry that starts in its last bytes, so that a FAT12
+/// entry straddling the edge of a span lies wholly inside the window of the span it starts in.
+const WINDOW_BYTES: usize = 132;
+
+/// A fixed-size cache of the FAT bytes around the last entry read, so that a walk down a chain costs one
+/// source read per [`WINDOW_SPAN`] bytes of FAT and not one per entry.
+///
+/// It is a pure cache: [`FatWindow::entry`] returns what [`entry`] returns for the same arguments, and when
+/// the window cannot be read (the source fails or ends inside it) the entry is read exactly as [`entry`]
+/// reads it, so an error is the error of that entry's own bytes.
+#[derive(Clone)]
+pub(crate) struct FatWindow {
+    /// Offset in the FAT of the first byte held, and how many bytes are held (0: none).
+    start: u64,
+    len: usize,
+    bytes: [u8; WINDOW_BYTES],
+}
+
+impl core::fmt::Debug for FatWindow {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("FatWindow")
+            .field("start", &self.start)
+            .field("len", &self.len)
+            .finish_non_exhaustive()
+    }
+}
+
+impl FatWindow {
+    pub(crate) const fn new() -> Self {
+        Self {
+            start: 0,
+            len: 0,
+            bytes: [0; WINDOW_BYTES],
         }
-        Kind::Fat32 => {
-            let mut word = [0_u8; 4];
-            source.read_at(at, &mut word)?;
-            Ok(u32::from_le_bytes(word) & FAT32_ENTRY_MASK)
+    }
+
+    const fn holds(&self, within: u64, width: u64) -> bool {
+        self.len > 0 && within >= self.start && within + width <= self.start + self.len as u64
+    }
+
+    /// Fetch the span holding the entry at `within`; leaves the window empty when it cannot.
+    fn fill<S: ByteSource + ?Sized>(&mut self, source: &S, geometry: &Geometry, within: u64) {
+        self.len = 0;
+        let start = within & !(WINDOW_SPAN - 1);
+        let Some(at) = geometry.fat_offset.checked_add(start) else {
+            return;
+        };
+        // The entry lies inside the FAT (`entry_offset`), so the window reaches at least to its end.
+        debug_assert!(within + read_width(geometry.kind) <= geometry.fat_bytes);
+        let want = (WINDOW_BYTES as u64).min(geometry.fat_bytes - start);
+        #[allow(clippy::cast_possible_truncation)]
+        let want = want as usize;
+        if source.read_at(at, &mut self.bytes[..want]).is_ok() {
+            self.start = start;
+            self.len = want;
         }
+    }
+
+    /// The same as [`entry`], through the window. The casts below are of values under `WINDOW_BYTES`.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`entry`].
+    #[allow(clippy::cast_possible_truncation)]
+    pub(crate) fn entry<S: ByteSource + ?Sized>(
+        &mut self,
+        source: &S,
+        geometry: &Geometry,
+        n: u32,
+    ) -> Result<u32, Error> {
+        let within = entry_offset(geometry, n)?;
+        let at = geometry
+            .fat_offset
+            .checked_add(within)
+            .ok_or(Error::Invalid("fat entry offset"))?;
+        let width = read_width(geometry.kind);
+        if !self.holds(within, width) {
+            self.fill(source, geometry, within);
+        }
+        let w = width as usize;
+        let mut word = [0_u8; 4];
+        if self.holds(within, width) {
+            let i = (within - self.start) as usize;
+            word[..w].copy_from_slice(&self.bytes[i..i + w]);
+        } else {
+            source.read_at(at, &mut word[..w])?;
+        }
+        Ok(decode(geometry.kind, n, word))
     }
 }
 

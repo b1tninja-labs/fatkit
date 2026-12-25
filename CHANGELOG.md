@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Documentation only; no behaviour, signature or version changes:
+Documentation:
 
 - a guide on the docs.rs front page (after the README): the sans-I/O model, a worked `ByteSource` for a file with
   positioned reads, open (lenient, strict, backup boot sector), list, resolve, read, walk with a budget, what each
@@ -14,6 +14,18 @@ Documentation only; no behaviour, signature or version changes:
 - corrected stale text: `ByteSource` and `Error` described an NTFS volume (fix-ups, collations, reparse points);
   `Volume::lookup` and `Volume::resolve` now say what they return in the corner cases (an error after a weaker
   match, the empty path); hostile-input notes on the public items.
+
+Changed (no public signature, default behaviour or error result changes):
+
+- far fewer source reads (`fat.perf`): a directory listing reads its entries in chunks of up to 8 slots (256 bytes in
+  a fixed buffer in the iterator, never past a cluster or the end of the root region), a chain walk reads the FAT
+  through a 132-byte window, and a file read takes contiguous clusters in one request. A 65,535-entry directory on
+  512-byte clusters went from 69,631 reads to 8,320, a 60,000-cluster chain walk from 60,000 to 938, and the whole-tree
+  walk of the dosfstools FAT12, FAT16 and FAT32 volumes from 700, 691 and 726 reads to 90, 90 and 98. A source that
+  fails part-way gives the same entries and the same error at the same place as before. The buffers are small on
+  purpose: a tree walk holds one iterator per level, and a debug build of a 120-deep walk needs 640 to 768 KiB of
+  stack (512 to 640 KiB before).
+
 
 ## 0.1.1 (on crates.io, built from f302aaf, seen 2026-12-25)
 

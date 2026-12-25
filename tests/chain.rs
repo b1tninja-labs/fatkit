@@ -445,8 +445,9 @@ fn walk_at_least_reads_no_entry_it_does_not_need() {
 fn walk_long_chain_does_not_allocate() {
     // `unsafe` is forbidden crate-wide (tests included), so a counting allocator is not available.
     // The proof is structural: the walk is a fixed-size value, the module names no allocating type,
-    // and a chain of 60000 clusters is walked through it.
-    assert!(std::mem::size_of::<Chain<'_, [u8]>>() <= 128);
+    // and a chain of 60000 clusters is walked through it. The value holds one 132-byte window of the FAT
+    // (`fat.perf`) and no more.
+    assert!(std::mem::size_of::<Chain<'_, [u8]>>() <= 128 + 140);
     let src = include_str!("../src/chain.rs");
     let code: String = src
         .lines()
