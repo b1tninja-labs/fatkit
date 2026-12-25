@@ -110,6 +110,29 @@ impl ByteSource for Damaged<'_> {
     }
 }
 
+/// A source whose reads of more than `max` bytes fail (leaving garbage in the buffer) when they touch
+/// `[lo, hi)`: the entries can be read one at a time but not in bulk.
+struct NoBig<'a> {
+    inner: &'a Dense,
+    lo: u64,
+    hi: u64,
+    max: usize,
+}
+
+impl ByteSource for NoBig<'_> {
+    fn len(&self) -> u64 {
+        self.inner.len()
+    }
+
+    fn read_at(&self, offset: u64, buf: &mut [u8]) -> Result<(), Error> {
+        if buf.len() > self.max && offset < self.hi && offset + buf.len() as u64 > self.lo {
+            buf.fill(0xAB);
+            return Err(Error::Source);
+        }
+        self.inner.read_at(offset, buf)
+    }
+}
+
 fn dense(img: &Img) -> Dense {
     let mut v = vec![0u8; img.src.len as usize];
     img.src.read_at(0, &mut v).unwrap();
@@ -767,6 +790,52 @@ fn a_failing_source_gives_the_same_entries_and_the_same_error_as_one_read_per_sl
     assert!(got[..99].iter().all(Result::is_ok));
     assert_eq!(got[99], Err(Error::Source));
     assert_eq!(got, RefChain::new(vol.source(), &g, 2).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_failed_bulk_read_leaves_no_stale_window_or_chunk_behind() {
+    // FAT: the chain 2, 400, 5, 6. The span holding entry 400 cannot be read in bulk (the entries can be read
+    // one by one), and the failed read leaves garbage in the buffer. Entry 5 is in the span read before it.
+    let mut img = Img::new(K::F16, 4_100, 1);
+    img.chain(&[2, 400, 5, 6]);
+    let mem = dense(&img);
+    let src = NoBig {
+        inner: &mem,
+        lo: img.fat_off + 600,
+        hi: img.fat_off + 1028,
+        max: 2,
+    };
+    let vol = Volume::open(&src).unwrap();
+    let g = *vol.geometry();
+    let got: Vec<_> = chain::Chain::new(vol.source(), &g, 2).collect();
+    assert_eq!(got, [Ok(2), Ok(400), Ok(5), Ok(6)]);
+
+    // A directory in clusters 5, 9, 12, 9, ...: cluster 12 cannot be read in bulk. The chain comes back to
+    // cluster 9, whose chunk was the last one held before the failed read.
+    let mut img = Img::new(K::F16, 4_100, 1);
+    img.chain(&[5, 9, 12]);
+    img.set_fat(12, 9);
+    for (i, c) in [5u32, 9, 12].iter().enumerate() {
+        let f: Vec<[u8; 32]> = (0..16)
+            .map(|k| img.short(&name_of(i as u32 * 16 + k), 0x20, 0, k))
+            .collect();
+        img.put_dir(*c, &f);
+    }
+    let mem = dense(&img);
+    let src = NoBig {
+        inner: &mem,
+        lo: img.cluster_off(12),
+        hi: img.cluster_off(12) + 512,
+        max: 32,
+    };
+    let vol = Volume::open(&src).unwrap();
+    let dir = DirRef {
+        cluster: 5,
+        is_root: false,
+    };
+    let got = list_new(&vol, dir);
+    assert_eq!(got, ref_list(&vol, dir));
+    assert!(got.len() >= 64, "{}", got.len());
 }
 
 #[test]
