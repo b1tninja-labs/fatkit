@@ -128,18 +128,47 @@ impl<S: ByteSource> FileReader<'_, S> {
         let mut done = 0usize;
         while done < want {
             let offset = self.position + done as u64;
-            let Some(cluster) = self.cluster(offset / cb)? else {
+            let index = offset / cb;
+            let Some(cluster) = self.cluster(index)? else {
                 break;
             };
             let within = offset % cb;
-            let room = usize::try_from(cb - within).unwrap_or(usize::MAX);
-            let n = room.min(want - done);
             let at = geo
                 .cluster_offset(cluster)?
                 .checked_add(within)
                 .ok_or(Error::Invalid("cluster offset"))?;
+            let wanted = (want - done) as u64;
+            // The clusters that follow in the chain and lie right after this one on the volume are read in
+            // the same request, as far as the buffer needs them. The chain is asked for no cluster that the
+            // buffer does not need. An error met on the way is raised after the bytes before it were read,
+            // as it would be if the clusters were read one by one.
+            let mut have = cb - within;
+            let mut end = (at - within).saturating_add(cb);
+            let mut next = index + 1;
+            let mut deferred = None;
+            while have < wanted {
+                match self.cluster(next) {
+                    Err(err) => {
+                        deferred = Some(err);
+                        break;
+                    }
+                    Ok(None) => break,
+                    Ok(Some(c)) => {
+                        if geo.cluster_offset(c) != Ok(end) {
+                            break;
+                        }
+                        have += cb;
+                        end = end.saturating_add(cb);
+                        next += 1;
+                    }
+                }
+            }
+            let n = usize::try_from(have.min(wanted)).unwrap_or(usize::MAX);
             self.vol.src.read_at(at, &mut buf[done..done + n])?;
             done += n;
+            if let Some(err) = deferred {
+                return Err(err);
+            }
         }
         self.position += done as u64;
         Ok(done)

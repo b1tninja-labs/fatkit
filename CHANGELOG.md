@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Changed (no public signature, default behaviour or error result changes):
+
+- far fewer source reads: a directory listing reads its entries in chunks of up to 32 slots (1,024 bytes, in a
+  fixed buffer, never past a cluster or the end of the root region), a chain walk reads the FAT through a 516-byte
+  window, and a file read takes contiguous clusters in one request; a 65,535-entry directory on 512-byte clusters
+  went from 69,631 reads to 4,128, a 60,000-cluster chain walk from 60,000 to 235 (`fat.perf`). A source that
+  fails part-way gives the same entries and the same error at the same place as before.
+
 ## 0.1.1 (on crates.io, built from f302aaf, seen 2026-12-25)
 
 Fixed:

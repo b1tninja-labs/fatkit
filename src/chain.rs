@@ -12,7 +12,7 @@
 //! No chain can legitimately visit more than `cluster_count` distinct clusters, so counting visits
 //! and failing when the count would pass `cluster_count` stays as the backstop (pigeonhole).
 
-use crate::fat;
+use crate::fat::{self, FatWindow};
 use crate::geometry::{Geometry, Kind};
 use crate::{ByteSource, Error};
 
@@ -104,6 +104,8 @@ pub struct Chain<'a, S: ?Sized> {
     /// Visits since the mark was set, and how many make the next mark due.
     since: u32,
     window: u32,
+    /// The FAT bytes around the last entry read, so that one source read serves many entries.
+    fat: FatWindow,
 }
 
 impl<'a, S: ByteSource + ?Sized> Chain<'a, S> {
@@ -118,6 +120,7 @@ impl<'a, S: ByteSource + ?Sized> Chain<'a, S> {
             mark: 0,
             since: 0,
             window: 1,
+            fat: FatWindow::new(),
         }
     }
 
@@ -141,6 +144,19 @@ impl<'a, S: ByteSource + ?Sized> Chain<'a, S> {
         Ok(cluster)
     }
 
+    /// [`link`] for a cluster of this walk, reading the FAT through the window.
+    fn link_of(&mut self, n: u32) -> Result<Link, Error> {
+        if !self.geometry.is_data_cluster(n) {
+            return Err(Error::Invalid("cluster number"));
+        }
+        let value = self.fat.entry(self.source, &self.geometry, n)?;
+        Ok(Link::classify(
+            self.geometry.kind,
+            self.geometry.max_cluster(),
+            value,
+        ))
+    }
+
     /// The step behind [`Iterator::next`]; an `Err` ends the walk in the caller.
     fn step(&mut self) -> Result<Option<u32>, Error> {
         match self.state {
@@ -151,7 +167,7 @@ impl<'a, S: ByteSource + ?Sized> Chain<'a, S> {
                 }
                 self.visit(first).map(Some)
             }
-            State::After(current) => match link(self.source, &self.geometry, current)? {
+            State::After(current) => match self.link_of(current)? {
                 Link::Eoc => Ok(None),
                 Link::Next(next) => self.visit(next).map(Some),
                 Link::Free => Err(Error::Corrupt("free cluster in a chain")),
