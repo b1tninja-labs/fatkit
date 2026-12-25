@@ -11,7 +11,8 @@ use crate::dirent::ShortClass;
 use crate::volume::Volume;
 use crate::{ByteSource, Error};
 
-/// How a file's size field compares with its cluster chain.
+/// How a file's size field compares with its cluster chain. Both come from the image, so a hostile volume can make
+/// them disagree in either direction; this reports it and reads never go beyond the smaller of the two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SizeReport {
     /// `DIR_FileSize`.
@@ -27,7 +28,8 @@ pub struct SizeReport {
 }
 
 impl<S: ByteSource> Volume<S> {
-    /// Compare a file's size with its chain (`D-F4`).
+    /// Compare a file's size with its chain (`D-F4`). This walks the whole chain (at most the volume's cluster count
+    /// steps) and so fails on a chain that [`Volume::read_file`] would only fail on when it reached the damage.
     ///
     /// # Errors
     ///
@@ -51,7 +53,9 @@ impl<S: ByteSource> Volume<S> {
     }
 
     /// Read up to `buf.len()` bytes of the file starting at `offset`; returns how many bytes were read.
-    /// Zero means the end of the file (or of the chain, if the size field claims more than the chain holds).
+    /// Zero means the end of the file (or of the chain, if the size field claims more than the chain holds). An
+    /// `offset` past the end is not an error: the answer is zero. The count may be less than `buf.len()` only at
+    /// the end of the file or chain; an error discards the bytes of that call (the buffer may be partly written).
     ///
     /// The work is bounded by the chain length (at most the cluster count) and by `buf.len()`; nothing is
     /// allocated. Each call walks the chain from its start: to read a file in pieces use [`Volume::file_reader`].
@@ -87,6 +91,12 @@ impl<S: ByteSource> Volume<S> {
 }
 
 /// A position in one file of a volume, made by [`Volume::file_reader`]. It allocates nothing.
+///
+/// It remembers the last cluster it reached, so reading a file front to back follows each link of the chain once
+/// (the cost of [`Volume::read_file`] at an increasing offset is quadratic in the chain length). Going back to an
+/// earlier cluster walks the chain again from its start. Whatever the size field claims, a read ends where the
+/// chain does, and a looping or broken chain is an [`Error::Corrupt`] on the read that reaches it, repeated on
+/// every later read at that place.
 #[derive(Debug)]
 pub struct FileReader<'a, S: ByteSource> {
     vol: &'a Volume<S>,
@@ -112,7 +122,9 @@ impl<S: ByteSource> FileReader<'_, S> {
     }
 
     /// Read from the position and advance it by the count returned, as [`Volume::read_file`] does at an
-    /// offset. Zero means the end of the file or of its chain. On an error the position does not move.
+    /// offset. Zero means the end of the file or of its chain. On an error the position does not move, and the
+    /// buffer may have been partly written. A read can return fewer bytes than the buffer holds before the end of
+    /// the file, so loop until zero.
     ///
     /// # Errors
     ///

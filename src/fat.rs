@@ -60,7 +60,9 @@ pub fn entry_offset(geometry: &Geometry, n: u32) -> Result<u64, Error> {
     Ok(offset)
 }
 
-/// Read the entry for cluster `n` from the FAT at [`Geometry::fat_offset`].
+/// Read the entry for cluster `n` from the FAT at [`Geometry::fat_offset`]. The value comes from the image and is
+/// untrusted: it can be any 12, 16 or 28 bit pattern, so classify it with [`crate::chain::Link`] before
+/// using it as a cluster number.
 ///
 /// FAT12 takes the 16-bit word at `N + N / 2`, the low 12 bits for even `N` and the high 12 for odd
 /// `N`; FAT16 the 16-bit word at `2N`; FAT32 the 32-bit word at `4N` with the top four bits masked

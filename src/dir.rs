@@ -17,16 +17,23 @@ use crate::time::{Timestamp, decode_timestamp};
 use crate::volume::{DirRef, Volume};
 use crate::{ByteSource, Error, Kind};
 
-/// The largest a directory may be: 65,536 entries of 32 bytes (S31).
+/// The largest a directory may be: 65,536 entries of 32 bytes (S31). A longer chain is [`Error::Limit`]
+/// when the iterator reaches the end of that many bytes and finds more.
 pub const MAX_DIR_BYTES: u64 = 65_536 * 32;
-/// The deepest directory nesting and the most path components accepted (policy; S28 caps a path at 260 characters).
+/// The deepest directory nesting a walk follows and the most components [`Volume::resolve`] accepts (policy; S28
+/// caps a path at 260 characters). Over it is [`Error::Limit`].
 pub const MAX_DEPTH: usize = 128;
-/// The longest path accepted, in bytes (policy).
+/// The longest path [`Volume::resolve`] accepts, in bytes (policy). Over it is [`Error::Limit`].
 pub const MAX_PATH_BYTES: usize = 1024;
-/// The most entries a single [`Volume::walk`] visits (policy): a work budget against cross-linked trees.
+/// The most entries a single [`Volume::walk`] visits (policy): a work budget against cross-linked trees. Over it is
+/// [`Error::Limit`]; [`Volume::walk_with_budget`] takes another figure.
 pub const MAX_WALK_ENTRIES: u64 = 1 << 22;
 
 /// One directory entry as a caller sees it: the short entry and, if a valid set preceded it, the long name.
+///
+/// Nothing in an entry is checked against the volume except the long name's checksum: a size, a first cluster or a
+/// date is whatever the image says. A cluster that is not in the volume is caught when the entry is used
+/// ([`Entry::dir_ref`], [`Volume::read_file`]), and a date that is impossible when it is decoded ([`Entry::modified`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     /// The short entry (S20).
@@ -57,6 +64,10 @@ impl Entry {
     }
 
     /// The display name: the long name when there is one, else the short name with non-ASCII bytes as `_`.
+    ///
+    /// Hostile names are returned as they are, apart from the lossy decoding: a long name can hold control
+    /// characters, newlines, `/` and `\`, and a name such as `..`. Escape before printing to a terminal and clean
+    /// before making a path (`fatkit-cli` does both).
     #[must_use]
     pub fn name(&self) -> String {
         self.long.as_ref().map_or_else(
@@ -286,11 +297,18 @@ pub struct WalkItem<'a> {
 }
 
 impl<S: ByteSource> Volume<S> {
-    /// Iterate the entries of `dir`, volume labels and invalid entries included (see [`Entry::class`]).
+    /// Iterate the entries of `dir`, volume labels and invalid entries included (see [`Entry::class`]); `.` and `..`
+    /// of a non-root directory are not yielded.
+    ///
+    /// Only the first cluster is checked here. The iterator reads lazily, one 32-byte slot at a time, and ends at
+    /// the first end marker, at the end of the chain or at the first error; a hostile directory can make it yield
+    /// [`Error::Corrupt`] (a bad chain), [`Error::Limit`] (over [`MAX_DIR_BYTES`]) or a source error, once, and
+    /// never more than 65,536 slots.
     ///
     /// # Errors
     ///
-    /// [`Error::Corrupt`] when a non-root directory has no valid first cluster.
+    /// [`Error::Corrupt`] when a non-root directory has no valid first cluster; later errors come from the
+    /// iterator.
     pub fn read_dir(&self, dir: DirRef) -> Result<DirIter<'_, S>, Error> {
         let geo = self.geometry();
         let place = if dir.is_root && geo.kind != Kind::Fat32 {
@@ -320,11 +338,16 @@ impl<S: ByteSource> Volume<S> {
     }
 
     /// Find `name` in `dir` (case-insensitive over the long and the short name, S29). Leading spaces and
-    /// trailing spaces and periods are ignored (S28) when no entry matches the name as given.
+    /// trailing spaces and periods are ignored (S28) when no entry matches the name as given. Volume labels and
+    /// invalid entries never match. The first exact match in directory order wins.
+    ///
+    /// The cost is one scan of the directory, at most [`MAX_DIR_BYTES`] bytes (65,536 slots).
     ///
     /// # Errors
     ///
-    /// Any error of [`Volume::read_dir`] or of the walk over the directory.
+    /// Any error of [`Volume::read_dir`] or of the scan, except that an error met after a weaker match (one that is
+    /// not exact) has been found returns that match instead, and an exact match ends the scan before any later
+    /// damage is read.
     pub fn lookup(&self, dir: DirRef, name: &str) -> Result<Option<Entry>, Error> {
         let mut best: Option<(Match, Entry)> = None;
         for item in self.read_dir(dir)? {
@@ -345,7 +368,12 @@ impl<S: ByteSource> Volume<S> {
     }
 
     /// Resolve a path from the root. Components are separated by `/` or `\`; empty and `.` components are
-    /// skipped; `..` is refused. Returns `None` when a component is missing.
+    /// skipped; `..` is refused. Returns `None` when a component is missing, and also for a path with no component
+    /// (`""`, `"/"`): the root has no [`Entry`], so use [`Volume::root`] for it.
+    ///
+    /// The cost is at most one directory scan per component, so at most [`MAX_DEPTH`] times [`MAX_DIR_BYTES`]
+    /// bytes read in the worst case. The path is not interpreted beyond that: it need not be a name the volume could
+    /// hold.
     ///
     /// # Errors
     ///
@@ -380,8 +408,8 @@ impl<S: ByteSource> Volume<S> {
         Ok(found)
     }
 
-    /// Walk the whole tree depth first, calling `f` for each entry (volume labels and invalid entries are
-    /// skipped). A directory that is already on the current path is a cycle ([`Error::Corrupt`]); nesting over
+    /// Walk the whole tree depth first, calling `f` for each file and directory (volume labels and invalid
+    /// entries are skipped; `.` and `..` are never seen). A directory is reported before its contents. A directory that is already on the current path is a cycle ([`Error::Corrupt`]); nesting over
     /// [`MAX_DEPTH`] or more than [`MAX_WALK_ENTRIES`] entries is [`Error::Limit`]. A walk also reads no more
     /// directory slots, free ones included, than the volume has room for: past that, directories must be
     /// sharing clusters, which is [`Error::Corrupt`].

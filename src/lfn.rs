@@ -168,6 +168,11 @@ enum State {
 }
 
 /// Streaming assembler of long names. Feed it every directory entry in file order.
+///
+/// Hostile sets (damaged, reordered, repeated, cut short, over 20 parts or 255 units, or whose checksum does not
+/// match the short entry) are dropped whole and counted; the short entry is then yielded with no long name. The
+/// buffer is fixed, so a set of any length costs the same memory. A valid long name is still only text the image
+/// chose: it may hold control characters or path separators.
 #[derive(Clone, Debug)]
 pub struct Assembler {
     state: State,

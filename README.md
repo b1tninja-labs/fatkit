@@ -22,7 +22,7 @@ use fatkit::volume::Volume;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // One volume (a partition, not a whole disk). `&[u8]` is a `ByteSource`; implement the trait for a file,
-    // a memory map or a slice of a disk image to avoid loading the volume.
+    // a memory map or a slice of a disk image to avoid loading the volume (see `examples/`).
     let bytes = std::fs::read("volume.img")?;
     let vol = Volume::open(bytes.as_slice())?;
     println!("{:?}, {} data clusters", vol.geometry().kind, vol.geometry().cluster_count);
@@ -33,9 +33,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     if let Some(file) = vol.resolve("EFI/Boot/bootx64.efi")? {
-        let mut buf = vec![0u8; file.size() as usize];
-        let n = vol.read_file(&file, 0, &mut buf)?;
-        println!("read {n} bytes");
+        // `file.size()` is what the image claims (up to 4 GiB): read in pieces of your own choosing and
+        // do not allocate it. A `FileReader` follows the cluster chain once, front to back.
+        let mut reader = vol.file_reader(&file)?;
+        let mut piece = [0u8; 4096];
+        let mut total = 0u64;
+        loop {
+            let n = reader.read(&mut piece)?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64; // ... use `piece[..n]`
+        }
+        println!("read {total} bytes");
     }
     Ok(())
 }
@@ -44,6 +54,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Paths are case-insensitive and may use `/` or `\`. Names are the long name when a valid long-name set preceded the
 short entry, otherwise the short name (non-ASCII bytes of the OEM code page show as `_`; the raw bytes are available).
 `Volume::walk` visits a whole tree with a depth cap, a cycle check and an entry budget.
+
+On docs.rs a guide follows this page: the sans-I/O model, a worked `ByteSource` for a file with positioned reads,
+open (lenient, strict, backup boot sector), list, resolve, read, walk with a budget, what each `Error` means (image
+result or source failure), and what hostile input is bounded and what is not (there is no total byte budget, and
+clusters above 32 KiB are accepted unless `OpenOptions::strict` is used). Read it before pointing the crate at
+volumes you do not trust.
+
+## Examples
+
+Three programs in `examples/` use only the standard library and a small `FileSource` (positioned reads, so the volume
+is never loaded whole). Each takes a raw volume file (a partition, not a disk):
+
+```text
+cargo run --example ls   -- volume.img [/path]          list one directory
+cargo run --example cat  -- volume.img /path/file > out  write one file to standard output
+cargo run --example walk -- volume.img [budget]         walk the tree under an entry budget, with timing
+```
 
 ## Command line
 

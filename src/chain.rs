@@ -88,6 +88,11 @@ enum State {
 
 /// A lazy walk down one cluster chain, yielding each data cluster in order.
 ///
+/// A chain comes from the image, so it is the likeliest place for hostile input: it may loop, share clusters with
+/// another chain, run through free or bad clusters or name clusters outside the volume. None of that is read
+/// through (see below), and the walk visits at most `cluster_count` clusters whatever the FAT holds. It keeps a
+/// constant amount of state; nothing is allocated.
+///
 /// A first cluster of 0 is an empty chain (S14). The cluster holding the end-of-chain mark is
 /// yielded, then the walk ends. A first cluster outside the data area, a free, bad or invalid entry,
 /// or a cluster seen before (a cycle) yields one [`Error::Corrupt`] (or the
@@ -204,7 +209,7 @@ pub fn cluster_at<S: ByteSource + ?Sized>(
 }
 
 /// The number of clusters in the chain from `first` (0 for an empty chain), bounded by the
-/// volume's cluster count.
+/// volume's cluster count. A hostile chain is an error, never an unbounded loop.
 ///
 /// # Errors
 ///
