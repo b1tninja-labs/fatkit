@@ -252,8 +252,7 @@ impl<S: ByteSource> DirIter<'_, S> {
         let entry = ENTRY_SIZE as u64;
         let mut n = run
             .min((DIR_CHUNK_BYTES as u64) / entry)
-            .min(MAX_DIR_BYTES / entry - self.slot)
-            .min(self.vol.src.len().saturating_sub(off) / entry);
+            .min(MAX_DIR_BYTES / entry - self.slot);
         if self.slot < self.solo_until {
             n = 1;
         }

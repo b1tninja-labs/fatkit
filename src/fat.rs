@@ -144,26 +144,16 @@ impl FatWindow {
         self.len > 0 && within >= self.start && within + width <= self.start + self.len as u64
     }
 
-    /// Fetch the span holding the `width` bytes at `within`; leaves the window empty when it cannot.
-    fn fill<S: ByteSource + ?Sized>(
-        &mut self,
-        source: &S,
-        geometry: &Geometry,
-        within: u64,
-        width: u64,
-    ) {
+    /// Fetch the span holding the entry at `within`; leaves the window empty when it cannot.
+    fn fill<S: ByteSource + ?Sized>(&mut self, source: &S, geometry: &Geometry, within: u64) {
         self.len = 0;
         let start = within & !(WINDOW_SPAN - 1);
         let Some(at) = geometry.fat_offset.checked_add(start) else {
             return;
         };
-        let want = (WINDOW_BYTES as u64)
-            .min(geometry.fat_bytes.saturating_sub(start))
-            .min(source.len().saturating_sub(at));
-        if want < within + width - start {
-            return;
-        }
-        // `want` is at most WINDOW_BYTES.
+        // The entry lies inside the FAT (`entry_offset`), so the window reaches at least to its end.
+        debug_assert!(within + read_width(geometry.kind) <= geometry.fat_bytes);
+        let want = (WINDOW_BYTES as u64).min(geometry.fat_bytes - start);
         #[allow(clippy::cast_possible_truncation)]
         let want = want as usize;
         if source.read_at(at, &mut self.bytes[..want]).is_ok() {
@@ -191,7 +181,7 @@ impl FatWindow {
             .ok_or(Error::Invalid("fat entry offset"))?;
         let width = read_width(geometry.kind);
         if !self.holds(within, width) {
-            self.fill(source, geometry, within, width);
+            self.fill(source, geometry, within);
         }
         let w = width as usize;
         let mut word = [0_u8; 4];

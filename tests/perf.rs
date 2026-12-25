@@ -79,7 +79,7 @@ impl<S: ByteSource> ByteSource for Counting<S> {
     }
 }
 
-/// A source that is damaged: a read that touches `[fail_at, fail_at + fail_len)` is a `Source` error, and a
+/// A source that is damaged (and leaves 0xAB in the buffer of a read that fails): a read that touches `[fail_at, fail_at + fail_len)` is a `Source` error, and a
 /// read that ends past `cut` is `Truncated`. `len` stays the full length, so the volume still opens.
 struct Damaged<'a> {
     inner: &'a Dense,
@@ -97,10 +97,13 @@ impl ByteSource for Damaged<'_> {
         let end = offset
             .checked_add(buf.len() as u64)
             .ok_or(Error::Truncated)?;
+        // A failed read may leave anything in the buffer: the crate must not keep it.
         if end > self.cut {
+            buf.fill(0xAB);
             return Err(Error::Truncated);
         }
         if offset < self.fail_at.saturating_add(self.fail_len) && end > self.fail_at {
+            buf.fill(0xAB);
             return Err(Error::Source);
         }
         self.inner.read_at(offset, buf)
@@ -603,6 +606,23 @@ fn chunks_never_read_past_the_end_of_the_root_region_or_of_a_cluster() {
     assert!(log.iter().all(|&(_, n)| n == 1024));
     assert_eq!(log[15].0 + 1024, img.root_off + 512 * 32);
 
+    // A root of 496 entries (31 sectors): fifteen whole chunks and one of 16 slots, which ends at the region's end.
+    let mut f = common::Fields::with_clusters(K::F16, 4_100, 1);
+    f.root_ent = 496;
+    let root_off = (u64::from(f.rsvd) + 2 * u64::from(f.fatsz16)) * 512;
+    let mut src = f.source();
+    let tmp = Img::new(K::F16, 4_100, 1);
+    let bytes: Vec<u8> = files(&tmp, 496).iter().flatten().copied().collect();
+    src.patch(root_off, &bytes);
+    let spy = Spy::new(&src);
+    let vol = Volume::open(&spy).unwrap();
+    assert_eq!(vol.geometry().root_dir_bytes, 496 * 32);
+    spy.take();
+    assert_eq!(vol.read_dir(vol.root()).unwrap().count(), 496);
+    let log = spy.take();
+    assert_eq!(log.len(), 16, "{log:?}");
+    assert_eq!(log[15], (root_off + 15 * 1024, 512));
+
     // A FAT32 directory in clusters 5, 9, 6, 7 (512 bytes each: 16 slots): a chunk stops at the end of
     // its cluster, and the next cluster is read only when the walk gets there.
     let mut img = Img::new(K::F32, 65_600, 1);
@@ -705,6 +725,18 @@ fn a_failing_source_gives_the_same_entries_and_the_same_error_as_one_read_per_sl
     spy.take();
     assert_eq!(vol.read_dir(vol.root()).unwrap().count(), 38);
     assert_eq!(spy.take().len(), 1 + 1 + 6);
+    // and at the last slot of the failed chunk's range: slots 32 to 63 are read one by one
+    let damaged = Damaged {
+        inner: &mem,
+        fail_at: img.root_off + 63 * 32,
+        fail_len: 1,
+        cut: u64::MAX,
+    };
+    let spy = Spy::new(&damaged);
+    let vol = Volume::open(&spy).unwrap();
+    spy.take();
+    assert_eq!(vol.read_dir(vol.root()).unwrap().count(), 64);
+    assert_eq!(spy.take().len(), 1 + 1 + 32);
     let src = Damaged {
         inner: &mem,
         fail_at: 0,
