@@ -12,7 +12,7 @@ categories = ["filesystem", "parser-implementations", "no-std"]
 # An allow-list, so nothing new ships by accident: no volume image, no fixture output, no capture, no fetched
 # specification text, no agent instructions. `fatkit-cli/` and `fatkit-allocprobe/` are packages of their own.
 include = [
-    "src/**", "tests/**", "README.md", "CHANGELOG.md", "LICENSE", "PLAN.md", "ROADMAP.md", "CONTRIBUTING.md",
+    "src/**", "examples/**", "tests/**", "README.md", "CHANGELOG.md", "LICENSE", "PLAN.md", "ROADMAP.md", "CONTRIBUTING.md",
     "docs/layout.md", "docs/msrv.md", "docs/sources.md", "docs/publishing.md",
     "tools/make_fixtures.ps1", "tools/populate.py",
     "clippy.toml", "rustfmt.toml", "rust-toolchain.toml",

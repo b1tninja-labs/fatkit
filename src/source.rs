@@ -1,14 +1,25 @@
 //! The caller-supplied byte source: the only way bytes enter the crate.
 //!
-//! One source is one NTFS volume (a partition, never a disk). Reads are exact: the whole buffer
-//! is filled or an error is returned. The trait has the same shape as `vhdkit`'s; whether the
-//! trait lives in `diskkit` instead is an open owner decision (`diskkit/PLAN.md`, decision 1).
+//! One source is one FAT volume (a partition, never a whole disk): offset 0 is the first byte of
+//! its boot sector. Reads are exact: the whole buffer is filled or an error is returned. The trait
+//! has the same shape as `vhdkit`'s; whether the trait lives in `diskkit` instead is an open owner
+//! decision (`diskkit/PLAN.md`, decision 1).
+//!
+//! The trait is implemented here for `[u8]` and for `&T` where `T` is a source, so a `&[u8]` is a
+//! source (a `Vec<u8>` is not: pass `vec.as_slice()`). For a file, implement it with positioned
+//! reads; there is a worked implementation in the crate-level guide and in `examples/`.
 
 use crate::Error;
 
 /// Random-access, read-only bytes of one volume.
+///
+/// The crate trusts `len` only as far as the volume must fit in it: it refuses a boot sector that
+/// claims more sectors than `len` holds, then reads below that bound. A source that lies, or that
+/// changes while it is being read, gets [`Error::Truncated`] or [`Error::Source`] back, never a
+/// panic. Reads are small and scattered (a 32-byte directory entry, a 2- or 4-byte FAT entry, up
+/// to one cluster of file data), so a source over a slow medium should cache.
 pub trait ByteSource {
-    /// The length of the volume in bytes.
+    /// The length of the volume in bytes. The reader never reads at or past it.
     fn len(&self) -> u64;
 
     /// Whether the volume is empty.
@@ -17,6 +28,11 @@ pub trait ByteSource {
     }
 
     /// Fill `buf` with the bytes starting at `offset`.
+    ///
+    /// Implementations take `&self` (a shared handle can serve nested reads, as a directory
+    /// iterator and a file reader do) and must fill the whole buffer or fail: a short read is not
+    /// an option. `offset` and `buf.len()` come from checked arithmetic over a validated volume,
+    /// but the values derive from an untrusted image, so do not size an allocation from them.
     ///
     /// # Errors
     ///

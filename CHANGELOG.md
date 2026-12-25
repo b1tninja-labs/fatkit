@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Documentation only; no behaviour, signature or version changes:
+
+- a guide on the docs.rs front page (after the README): the sans-I/O model, a worked `ByteSource` for a file with
+  positioned reads, open (lenient, strict, backup boot sector), list, resolve, read, walk with a budget, what each
+  `Error` variant means, and what hostile input is and is not bounded (no total byte budget; clusters above 32 KiB
+  are accepted unless `OpenOptions::strict`); its examples run as doctests on a small hand-built FAT12 volume;
+- `examples/ls.rs`, `cat.rs` and `walk.rs` (standard library only), shipped in the package;
+- the README example no longer allocates `entry.size()` bytes (the size is the image's claim, up to 4 GiB) and reads
+  through a `FileReader`;
+- corrected stale text: `ByteSource` and `Error` described an NTFS volume (fix-ups, collations, reparse points);
+  `Volume::lookup` and `Volume::resolve` now say what they return in the corner cases (an error after a weaker
+  match, the empty path); hostile-input notes on the public items.
+
 ## 0.1.1 (on crates.io, built from f302aaf, seen 2026-12-25)
 
 Fixed:

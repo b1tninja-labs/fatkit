@@ -52,6 +52,10 @@ pub struct Parsed {
 
 /// Decode and validate the boot sector of the volume held by `src`.
 ///
+/// Every field is range-checked before it is used, all arithmetic is in `u64` and the regions must fit in `src`, so
+/// no field of a hostile boot sector sizes an allocation or a loop. Lenient: see [`parse_with`] and
+/// [`OpenOptions::strict`] for what it lets through (a cluster over 32 KiB among it).
+///
 /// # Errors
 ///
 /// [`Error::Truncated`] when the source is shorter than one 512-byte sector; [`Error::Invalid`]
