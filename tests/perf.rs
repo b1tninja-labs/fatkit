@@ -692,6 +692,19 @@ fn a_failing_source_gives_the_same_entries_and_the_same_error_as_one_read_per_sl
             assert_eq!(got.last().unwrap().as_ref().err(), Some(&Error::Source));
         }
     }
+    // The cost of a failing chunk is bounded: one chunk read (slots 0 to 31), the failed chunk read, then
+    // one read for each of the slots 32 to 37.
+    let damaged = Damaged {
+        inner: &mem,
+        fail_at: img.root_off + 37 * 32,
+        fail_len: 1,
+        cut: u64::MAX,
+    };
+    let spy = Spy::new(&damaged);
+    let vol = Volume::open(&spy).unwrap();
+    spy.take();
+    assert_eq!(vol.read_dir(vol.root()).unwrap().count(), 38);
+    assert_eq!(spy.take().len(), 1 + 1 + 6);
     let src = Damaged {
         inner: &mem,
         fail_at: 0,
@@ -809,6 +822,9 @@ fn a_file_read_over_contiguous_clusters_is_one_request_and_keeps_the_order_of_er
     let e = vol.resolve("broken.bin").unwrap().unwrap();
     let mut b = vec![0u8; 1024 + 100];
     assert_eq!(vol.read_file(&e, 0, &mut b), Ok(1024 + 100));
+    // Exactly the three clusters the chain has: the broken link after them is not asked for
+    let mut b = vec![0u8; 3 * 512];
+    assert_eq!(vol.read_file(&e, 0, &mut b), Ok(3 * 512));
 }
 
 // ------------------------------------------------------------------------------------ differential
@@ -846,6 +862,7 @@ struct Base {
 }
 
 struct Builder {
+    spc: usize,
     img: Img,
     rng: Rng,
     cursor: u32,
@@ -873,17 +890,19 @@ impl Builder {
         let n = self.names;
         self.names += 1;
         let short_name = name_of(n);
-        let clusters = self.rng.below(14) as usize;
+        let clusters = (self.rng.below(14) as usize).div_ceil(self.spc);
         let (first, size) = if clusters == 0 {
             (0, 0)
         } else {
             let cl = self.alloc(clusters);
             self.img.chain(&cl);
             for &c in &cl {
-                let bytes: Vec<u8> = (0..512).map(|_| self.rng.next() as u8).collect();
+                let bytes: Vec<u8> = (0..512 * self.spc).map(|_| self.rng.next() as u8).collect();
                 self.img.put_cluster(c, &bytes);
             }
-            let size = (clusters as u64 - 1) * 512 + 1 + self.rng.below(512);
+            let size = (clusters as u64 - 1) * 512 * self.spc as u64
+                + 1
+                + self.rng.below(512 * self.spc as u64);
             (cl[0], size as u32)
         };
         let mut out = Vec::new();
@@ -905,7 +924,7 @@ impl Builder {
             entries.extend(f);
         }
         let slots_needed = 2 + entries.len() + subs + 1;
-        let own = self.alloc(slots_needed.div_ceil(16));
+        let own = self.alloc(slots_needed.div_ceil(16 * self.spc));
         self.img.chain(&own);
         let me = own[0];
         let mut all: Vec<[u8; 32]> = Vec::from(self.img.dot_entries(me, parent));
@@ -929,23 +948,27 @@ impl Builder {
 
     fn write(&mut self, own: &[u32], all: &[[u8; 32]]) {
         for (i, &c) in own.iter().enumerate() {
-            let chunk = &all[(i * 16).min(all.len())..((i + 1) * 16).min(all.len())];
+            let per = 16 * self.spc;
+            let chunk = &all[(i * per).min(all.len())..((i + 1) * per).min(all.len())];
             self.img.put_dir(c, chunk);
-            for s in 0..16 {
+            for s in 0..per as u64 {
                 self.slots.push(self.img.cluster_off(c) + s * 32);
             }
         }
     }
 }
 
-fn base(k: K, seed: u64) -> Base {
-    let count = match k {
-        K::F12 => 4_000,
-        K::F16 => 8_000,
-        K::F32 => 65_600,
+fn base(k: K, spc: u8, seed: u64) -> Base {
+    let count = match (k, spc) {
+        (K::F12, 1) => 4_000,
+        (K::F12, _) => 3_000,
+        (K::F16, 1) => 8_000,
+        (K::F16, _) => 4_100,
+        (K::F32, _) => 65_600,
     };
     let mut b = Builder {
-        img: Img::new(k, count, 1),
+        spc: usize::from(spc),
+        img: Img::new(k, count, spc),
         rng: Rng(seed),
         cursor: if k == K::F32 { 3 } else { 2 },
         used: Vec::new(),
@@ -964,7 +987,7 @@ fn base(k: K, seed: u64) -> Base {
         root.push(b.img.short(&nm, 0x10, child, 0));
     }
     if k == K::F32 {
-        let extra = root.len().div_ceil(16);
+        let extra = root.len().div_ceil(16 * b.spc);
         let own: Vec<u32> = std::iter::once(2).chain(b.alloc(extra - 1)).collect();
         b.img.chain(&own);
         b.write(&own, &root);
@@ -1150,8 +1173,14 @@ fn random_damaged_volumes_read_exactly_as_one_read_per_entry_does() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(120);
-    for (k, share, seed) in [(K::F12, 1, 11), (K::F16, 1, 22), (K::F32, 4, 33)] {
-        let b = base(k, seed);
+    for (k, spc, share, seed) in [
+        (K::F12, 1, 1, 11),
+        (K::F12, 4, 1, 12),
+        (K::F16, 1, 1, 22),
+        (K::F16, 4, 1, 23),
+        (K::F32, 1, 4, 33),
+    ] {
+        let b = base(k, spc, seed);
         let mut rng = Rng(0x9E37_79B9_7F4A_7C15 ^ seed);
         let n = iters / share;
         let mut opened = 0;
@@ -1179,16 +1208,25 @@ fn random_damaged_volumes_read_exactly_as_one_read_per_entry_does() {
                 continue;
             };
             opened += 1;
-            compare(&vol, &mut rng, &format!("{k:?} iteration {i}"));
+            compare(&vol, &mut rng, &format!("{k:?} x{spc} iteration {i}"));
         }
-        assert!(opened * 2 > n, "{k:?}: only {opened} of {n} volumes opened");
+        assert!(
+            opened * 2 > n,
+            "{k:?} x{spc}: only {opened} of {n} volumes opened"
+        );
     }
 }
 
 #[test]
 fn undamaged_volumes_read_the_same_with_fewer_reads() {
-    for (k, seed) in [(K::F12, 11), (K::F16, 22), (K::F32, 33)] {
-        let b = base(k, seed);
+    for (k, spc, seed) in [
+        (K::F12, 1, 11),
+        (K::F12, 4, 12),
+        (K::F16, 1, 22),
+        (K::F16, 4, 23),
+        (K::F32, 1, 33),
+    ] {
+        let b = base(k, spc, seed);
         let mem = Dense(b.mem.clone());
         let list = |reference: bool| {
             let cnt = Counting::new(&mem);
@@ -1213,13 +1251,13 @@ fn undamaged_volumes_read_the_same_with_fewer_reads() {
         };
         let (new, new_reads) = list(false);
         let (old, old_reads) = list(true);
-        assert_eq!(new, old, "{k:?}");
+        assert_eq!(new, old, "{k:?} x{spc}");
         let bad: Vec<_> = new.iter().flatten().filter(|r| r.is_err()).collect();
-        assert!(bad.is_empty(), "{k:?}: {bad:?}");
+        assert!(bad.is_empty(), "{k:?} x{spc}: {bad:?}");
         assert!(
             new_reads * 4 < old_reads,
-            "{k:?}: {new_reads} reads against {old_reads}"
+            "{k:?} x{spc}: {new_reads} reads against {old_reads}"
         );
-        println!("{k:?}: listing the whole tree took {old_reads} reads, now {new_reads}");
+        println!("{k:?} x{spc}: listing the whole tree took {old_reads} reads, now {new_reads}");
     }
 }
