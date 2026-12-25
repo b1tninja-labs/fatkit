@@ -150,8 +150,8 @@ fn trim_name(name: &str) -> &str {
 }
 
 /// The most bytes of directory entries one source read fetches. A fixed-size buffer in the iterator, never
-/// sized from the volume: 32 entries.
-const DIR_CHUNK_BYTES: usize = 1024;
+/// sized from the volume: 8 entries. (A bigger buffer is a bigger frame for each level of a tree walk.)
+const DIR_CHUNK_BYTES: usize = 256;
 
 // The chain variant holds a FAT window; the iterator is a fixed-size value either way.
 #[allow(clippy::large_enum_variant)]

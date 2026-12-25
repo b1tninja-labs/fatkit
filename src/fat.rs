@@ -103,10 +103,10 @@ const fn decode(kind: Kind, n: u32, word: [u8; 4]) -> u32 {
 }
 
 /// The aligned span of FAT bytes one [`FatWindow`] read starts at a multiple of.
-const WINDOW_SPAN: u64 = 512;
+const WINDOW_SPAN: u64 = 128;
 /// What a window holds: the span plus the bytes of an entry that starts in its last bytes, so that a FAT12
 /// entry straddling the edge of a span lies wholly inside the window of the span it starts in.
-const WINDOW_BYTES: usize = 516;
+const WINDOW_BYTES: usize = 132;
 
 /// A fixed-size cache of the FAT bytes around the last entry read, so that a walk down a chain costs one
 /// source read per [`WINDOW_SPAN`] bytes of FAT and not one per entry.

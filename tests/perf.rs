@@ -549,14 +549,21 @@ fn perf_report() {
 
 // ------------------------------------------------------------------------------------ read counts
 
+/// The bytes of directory entries one read fetches at most (`dir::DIR_CHUNK_BYTES`), the aligned span of
+/// FAT a window starts at and what a window holds (`fat::WINDOW_SPAN`, `fat::WINDOW_BYTES`): typed out here
+/// so that the tests check the code against numbers and not against its own constants.
+const CHUNK: u64 = 256;
+const SPAN: u64 = 128;
+const WINDOW: usize = 132;
+
 #[test]
 fn perf_read_counts_are_bounded() {
     let m = measure();
     // Before batching these were 69,631, 60,000, 16,383 and 16,383.
-    assert!(m.list <= 4_200, "listing: {} reads", m.list);
-    assert!(m.chain <= 240, "chain walk: {} reads", m.chain);
+    assert!(m.list <= 8_400, "listing: {} reads", m.list);
+    assert!(m.chain <= 950, "chain walk: {} reads", m.chain);
     assert!(
-        m.file_one_call <= 2_000,
+        m.file_one_call <= 2_050,
         "4 MiB file: {} reads",
         m.file_one_call
     );
@@ -603,8 +610,8 @@ fn files(img: &Img, n: u32) -> Vec<[u8; 32]> {
 
 #[test]
 fn chunks_never_read_past_the_end_of_the_root_region_or_of_a_cluster() {
-    // FAT16 fixed root: 100 entries and an end marker in slot 100: four chunks of 32 slots, the last of
-    // which holds the marker. Nothing past slot 127 is read.
+    // FAT16 fixed root: 100 entries and an end marker in slot 100: thirteen chunks of 8 slots, the last of
+    // which holds the marker. Nothing past slot 103 is read.
     let mut img = Img::new(K::F16, 4_100, 1);
     let mut root = files(&img, 100);
     root.push([0; 32]);
@@ -613,10 +620,12 @@ fn chunks_never_read_past_the_end_of_the_root_region_or_of_a_cluster() {
     let vol = Volume::open(&spy).unwrap();
     spy.take();
     assert_eq!(vol.read_dir(vol.root()).unwrap().count(), 100);
-    let want: Vec<(u64, usize)> = (0..4).map(|i| (img.root_off + i * 1024, 1024)).collect();
+    let want: Vec<(u64, usize)> = (0..13)
+        .map(|i| (img.root_off + i * CHUNK, CHUNK as usize))
+        .collect();
     assert_eq!(spy.take(), want);
 
-    // A root of 512 entries and no end marker: sixteen chunks, the last ending exactly at the region's end.
+    // A root of 512 entries and no end marker: sixty-four chunks, the last ending exactly at the region's end.
     let mut img = Img::new(K::F16, 4_100, 1);
     let root = files(&img, 512);
     img.put_root(&root);
@@ -625,28 +634,29 @@ fn chunks_never_read_past_the_end_of_the_root_region_or_of_a_cluster() {
     spy.take();
     assert_eq!(vol.read_dir(vol.root()).unwrap().count(), 512);
     let log = spy.take();
-    assert_eq!(log.len(), 16, "{log:?}");
-    assert!(log.iter().all(|&(_, n)| n == 1024));
-    assert_eq!(log[15].0 + 1024, img.root_off + 512 * 32);
+    assert_eq!(log.len(), 64, "{log:?}");
+    assert!(log.iter().all(|&(_, n)| n == CHUNK as usize));
+    assert_eq!(log[63].0 + CHUNK, img.root_off + 512 * 32);
 
-    // A root of 496 entries (31 sectors): fifteen whole chunks and one of 16 slots, which ends at the region's end.
+    // A root of 500 entries (32 sectors, of which the last is partly beyond the region): sixty-two whole
+    // chunks and one of 4 slots, which ends at the region's end.
     let mut f = common::Fields::with_clusters(K::F16, 4_100, 1);
-    f.root_ent = 496;
+    f.root_ent = 500;
     let root_off = (u64::from(f.rsvd) + 2 * u64::from(f.fatsz16)) * 512;
     let mut src = f.source();
     let tmp = Img::new(K::F16, 4_100, 1);
-    let bytes: Vec<u8> = files(&tmp, 496).iter().flatten().copied().collect();
+    let bytes: Vec<u8> = files(&tmp, 500).iter().flatten().copied().collect();
     src.patch(root_off, &bytes);
     let spy = Spy::new(&src);
     let vol = Volume::open(&spy).unwrap();
-    assert_eq!(vol.geometry().root_dir_bytes, 496 * 32);
+    assert_eq!(vol.geometry().root_dir_bytes, 500 * 32);
     spy.take();
-    assert_eq!(vol.read_dir(vol.root()).unwrap().count(), 496);
+    assert_eq!(vol.read_dir(vol.root()).unwrap().count(), 500);
     let log = spy.take();
-    assert_eq!(log.len(), 16, "{log:?}");
-    assert_eq!(log[15], (root_off + 15 * 1024, 512));
+    assert_eq!(log.len(), 63, "{log:?}");
+    assert_eq!(log[62], (root_off + 62 * CHUNK, 128));
 
-    // A FAT32 directory in clusters 5, 9, 6, 7 (512 bytes each: 16 slots): a chunk stops at the end of
+    // A FAT32 directory in clusters 5, 9, 6, 7 (512 bytes each: two chunks): a chunk stops at the end of
     // its cluster, and the next cluster is read only when the walk gets there.
     let mut img = Img::new(K::F32, 65_600, 1);
     img.chain(&[5, 9, 6, 7]);
@@ -672,10 +682,12 @@ fn chunks_never_read_past_the_end_of_the_root_region_or_of_a_cluster() {
         .copied()
         .filter(|&(o, _)| o >= img.data_off)
         .collect();
-    let want: Vec<(u64, usize)> = [5u32, 9, 6, 7]
+    // (cluster 7 holds three entries and the end marker: its first chunk is the only one read)
+    let mut want: Vec<(u64, usize)> = [5u32, 9, 6]
         .iter()
-        .map(|&c| (img.cluster_off(c), 512))
+        .flat_map(|&c| [0, CHUNK].map(|k| (img.cluster_off(c) + k, CHUNK as usize)))
         .collect();
+    want.push((img.cluster_off(7), CHUNK as usize));
     assert_eq!(data, want);
     // One window of the FAT served the three links.
     assert_eq!(log.len() - data.len(), 1, "{log:?}");
@@ -683,7 +695,7 @@ fn chunks_never_read_past_the_end_of_the_root_region_or_of_a_cluster() {
 
 #[test]
 fn a_fat12_chain_across_window_edges_costs_one_read_per_window() {
-    // FAT12 entry n sits at n + n / 2: entry 341 is at 511 and 512, straddling the edge of the first span.
+    // FAT12 entry n sits at n + n / 2: entry 85 is at 127 and 128, straddling the edge of the first span.
     let mut img = Img::new(K::F12, 1_500, 1);
     let clusters: Vec<u32> = (2..=900).collect();
     img.chain(&clusters);
@@ -696,8 +708,8 @@ fn a_fat12_chain_across_window_edges_costs_one_read_per_window() {
         .collect();
     assert_eq!(walked, clusters);
     let log = spy.take();
-    // Entries 2 to 899 lie at FAT offsets 3 to 1348: spans 0, 512 and 1024.
-    let want: Vec<(u64, usize)> = (0..3).map(|i| (img.fat_off + i * 512, 516)).collect();
+    // Entries 2 to 899 lie at FAT offsets 3 to 1348: eleven spans.
+    let want: Vec<(u64, usize)> = (0..11).map(|i| (img.fat_off + i * SPAN, WINDOW)).collect();
     assert_eq!(log, want);
     // The same walk, entry by entry: every straddling entry decodes the same.
     let one: Vec<u32> = RefChain::new(vol.source(), &g, 2)
@@ -713,9 +725,9 @@ fn a_failing_source_gives_the_same_entries_and_the_same_error_as_one_read_per_sl
     root.push([0; 32]);
     img.put_root(&root);
     let mem = dense(&img);
-    // Fail at slot 37 (inside the second chunk), at its first byte, its last, and at a slot of a chunk's
-    // edge; and cut the source short at slot 70.
-    for fail_slot in [0u64, 31, 32, 37, 63, 64, 199] {
+    // Fail at slots inside, at the first and at the last of a chunk (8 slots), in the first and in a later
+    // one; and cut the source short at slot 70.
+    for fail_slot in [0u64, 7, 8, 31, 32, 37, 63, 64, 199] {
         for delta in [0u64, 31] {
             let src = Damaged {
                 inner: &mem,
@@ -735,8 +747,8 @@ fn a_failing_source_gives_the_same_entries_and_the_same_error_as_one_read_per_sl
             assert_eq!(got.last().unwrap().as_ref().err(), Some(&Error::Source));
         }
     }
-    // The cost of a failing chunk is bounded: one chunk read (slots 0 to 31), the failed chunk read, then
-    // one read for each of the slots 32 to 37.
+    // The cost of a failing chunk is bounded: four chunk reads (slots 0 to 31), the failed chunk read (slots
+    // 32 to 39), then one read for each of the slots 32 to 37.
     let damaged = Damaged {
         inner: &mem,
         fail_at: img.root_off + 37 * 32,
@@ -747,8 +759,8 @@ fn a_failing_source_gives_the_same_entries_and_the_same_error_as_one_read_per_sl
     let vol = Volume::open(&spy).unwrap();
     spy.take();
     assert_eq!(vol.read_dir(vol.root()).unwrap().count(), 38);
-    assert_eq!(spy.take().len(), 1 + 1 + 6);
-    // and at the last slot of the failed chunk's range: slots 32 to 63 are read one by one
+    assert_eq!(spy.take().len(), 4 + 1 + 6);
+    // and at the last slot of the failed chunk's range: slots 56 to 63 are read one by one
     let damaged = Damaged {
         inner: &mem,
         fail_at: img.root_off + 63 * 32,
@@ -759,7 +771,7 @@ fn a_failing_source_gives_the_same_entries_and_the_same_error_as_one_read_per_sl
     let vol = Volume::open(&spy).unwrap();
     spy.take();
     assert_eq!(vol.read_dir(vol.root()).unwrap().count(), 64);
-    assert_eq!(spy.take().len(), 1 + 1 + 32);
+    assert_eq!(spy.take().len(), 7 + 1 + 8);
     let src = Damaged {
         inner: &mem,
         fail_at: 0,
@@ -1361,4 +1373,46 @@ fn undamaged_volumes_read_the_same_with_fewer_reads() {
         );
         println!("{k:?} x{spc}: listing the whole tree took {old_reads} reads, now {new_reads}");
     }
+}
+
+#[test]
+fn a_walk_of_the_deepest_tree_fits_in_a_small_stack() {
+    // The walk recurses once per level (at most MAX_DEPTH), and each level holds an iterator with its chunk and
+    // FAT window. A thread of 1 MiB, what a Windows main thread has, must be enough in a debug build (the
+    // walk needed between 512 and 640 KiB before the buffers, and needs between 640 and 768 now).
+    let kib: usize = std::env::var("FATKIT_STACK_KIB")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1024);
+    let depth = 120u32;
+    let mut img = Img::new(K::F16, 4_100, 1);
+    for level in 0..depth {
+        let me = 3 + level;
+        let parent = if level == 0 { 0 } else { me - 1 };
+        let mut entries = Vec::from(img.dot_entries(me, parent));
+        if level + 1 < depth {
+            entries.push(img.short(b"DOWN       ", 0x10, me + 1, 0));
+        }
+        img.chain(&[me]);
+        img.put_dir(me, &entries);
+    }
+    let first = img.short(b"DOWN       ", 0x10, 3, 0);
+    img.put_root(&[first]);
+    let mem = dense(&img);
+    let seen = std::thread::Builder::new()
+        .stack_size(kib << 10)
+        .spawn(move || {
+            let vol = Volume::open(&mem).unwrap();
+            let mut seen = 0u32;
+            vol.walk(&mut |_| {
+                seen += 1;
+                Ok(())
+            })
+            .unwrap();
+            seen
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(seen, depth);
 }
