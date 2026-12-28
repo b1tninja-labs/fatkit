@@ -10,6 +10,7 @@ mod common;
 use std::process::ExitCode;
 
 use fatkit::dir::Entry;
+use fatkit::dirent::ShortClass;
 use fatkit::volume::Volume;
 
 use common::{FileSource, printable};
@@ -43,6 +44,10 @@ fn run(image: &str, path: &str) -> Result<(), Box<dyn std::error::Error>> {
     for entry in vol.read_dir(dir)? {
         // A damaged directory yields one error and ends: `?` reports it after the lines already printed.
         let entry: Entry = entry?;
+        // `read_dir` also yields the volume label and invalid entries, which are not files or directories.
+        if !matches!(entry.class(), ShortClass::File | ShortClass::Directory) {
+            continue;
+        }
         let kind = if entry.is_directory() { 'd' } else { '-' };
         let modified = match entry.modified() {
             Ok(Some(t)) => format!(
