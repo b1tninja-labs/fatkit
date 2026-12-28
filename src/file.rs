@@ -176,7 +176,7 @@ impl<S: ByteSource> FileReader<'_, S> {
                 }
             }
             let n = usize::try_from(have.min(wanted)).unwrap_or(usize::MAX);
-            self.vol.src.read_at(at, &mut buf[done..done + n])?;
+            self.read_run(at, &mut buf[done..done + n], cb - within)?;
             done += n;
             if let Some(err) = deferred {
                 return Err(err);
@@ -184,6 +184,34 @@ impl<S: ByteSource> FileReader<'_, S> {
         }
         self.position += done as u64;
         Ok(done)
+    }
+
+    /// Fill `run` from `at`, a stretch of clusters that lie one after another on the volume, of which the first
+    /// has `first` bytes left. One request; when it fails over more than one cluster, one request per cluster, so
+    /// that a source that cannot serve a long request is still read and an error is that of the first cluster
+    /// that fails.
+    fn read_run(&self, at: u64, run: &mut [u8], first: u64) -> Result<(), Error> {
+        let Err(err) = self.vol.src.read_at(at, run) else {
+            return Ok(());
+        };
+        // Both are at most one cluster (512 KiB).
+        let first = usize::try_from(first).unwrap_or(usize::MAX);
+        let cb = usize::try_from(self.vol.geometry().cluster_bytes()).unwrap_or(usize::MAX);
+        if run.len() <= first {
+            return Err(err);
+        }
+        let (head, tail) = run.split_at_mut(first);
+        self.vol.src.read_at(at, head)?;
+        let mut at = at;
+        let mut step = head.len() as u64;
+        for piece in tail.chunks_mut(cb) {
+            at = at
+                .checked_add(step)
+                .ok_or(Error::Invalid("cluster offset"))?;
+            self.vol.src.read_at(at, piece)?;
+            step = piece.len() as u64;
+        }
+        Ok(())
     }
 
     fn restart(&mut self) {

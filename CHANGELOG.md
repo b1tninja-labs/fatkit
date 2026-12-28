@@ -15,6 +15,12 @@ Documentation:
   `Volume::lookup` and `Volume::resolve` now say what they return in the corner cases (an error after a weaker
   match, the empty path); hostile-input notes on the public items.
 
+Fixed:
+
+- a file read over contiguous clusters that fails as one request is made again one cluster at a time, so a source
+  that serves no request longer than a cluster still reads, and the error is that of the first failing cluster (the
+  multi-cluster request below was new in this unreleased version);
+
 Changed (no public signature, default behaviour or error result changes):
 
 - far fewer source reads (`fat.perf`): a directory listing reads its entries in chunks of up to 8 slots (256 bytes in

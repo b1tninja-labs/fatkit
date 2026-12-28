@@ -18,8 +18,9 @@
 //! - the crate is `no_std` (with `alloc`) and has no dependencies;
 //! - whether the bytes come from a slice, a memory map, a file, a block device, a partition inside a disk image or a
 //!   network block store is the caller's choice;
-//! - there is no cache and no buffer: a source over a slow medium should cache the small, scattered reads (a 32-byte
-//!   directory entry, a 2 or 4 byte FAT entry, up to one cluster of file data);
+//! - there is no cache beyond a few hundred bytes held by a directory iterator and a chain walk: a source over a
+//!   slow medium should cache the scattered reads (up to 256 bytes of directory entries, up to 132 bytes of the FAT,
+//!   and the file data of clusters that follow each other, which a large buffer asks for in one request);
 //! - one source is **one volume**, a partition and not a whole disk, with offset 0 at the boot sector. To read a volume
 //!   inside a larger image, offset the source (see [`fatkit-cli`'s `--offset`/`--partition`](https://crates.io/crates/fatkit-cli),
 //!   which does this with `diskkit` and `vhdkit`).

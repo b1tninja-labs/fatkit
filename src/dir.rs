@@ -350,10 +350,10 @@ impl<S: ByteSource> Volume<S> {
     /// Iterate the entries of `dir`, volume labels and invalid entries included (see [`Entry::class`]); `.` and `..`
     /// of a non-root directory are not yielded.
     ///
-    /// Only the first cluster is checked here. The iterator reads lazily, one 32-byte slot at a time, and ends at
-    /// the first end marker, at the end of the chain or at the first error; a hostile directory can make it yield
-    /// [`Error::Corrupt`] (a bad chain), [`Error::Limit`] (over [`MAX_DIR_BYTES`]) or a source error, once, and
-    /// never more than 65,536 slots.
+    /// Only the first cluster is checked here. The iterator reads lazily, up to 8 slots of one cluster at a time,
+    /// and ends at the first end marker, at the end of the chain or at the first error; a hostile directory can make
+    /// it yield [`Error::Corrupt`] (a bad chain), [`Error::Limit`] (over [`MAX_DIR_BYTES`]) or a source error,
+    /// once, and never more than 65,536 slots.
     ///
     /// # Errors
     ///
