@@ -941,6 +941,49 @@ fn a_file_read_over_contiguous_clusters_is_one_request_and_keeps_the_order_of_er
     assert_eq!(vol.read_file(&e, 0, &mut b), Ok(3 * 512));
 }
 
+#[test]
+fn a_file_run_that_cannot_be_read_in_one_request_is_read_cluster_by_cluster() {
+    let mut img = Img::new(K::F16, 4_100, 1);
+    let clusters: Vec<u32> = (10..20).collect();
+    img.chain(&clusters);
+    for &c in &clusters {
+        img.put_cluster(c, &vec![c as u8; 512]);
+    }
+    let short = img.short(b"RUN     BIN", 0x20, 10, 10 * 512);
+    img.put_root(&[short]);
+    let mem = dense(&img);
+    // A source that serves no request longer than one cluster, which is all the reader used to ask for.
+    let src = NoBig {
+        inner: &mem,
+        lo: 0,
+        hi: u64::MAX,
+        max: 512,
+    };
+    let vol = Volume::open(&src).unwrap();
+    let e = vol.resolve("run.bin").unwrap().unwrap();
+    for offset in [0u64, 100] {
+        let (mut one, mut two) = (vec![0u8; 10 * 512], vec![0u8; 10 * 512]);
+        let got = vol.read_file(&e, offset, &mut one);
+        assert_eq!(got, Ok(10 * 512 - offset as usize));
+        assert_eq!(got, ref_read(&vol, &e, offset, &mut two));
+        assert_eq!(one, two);
+    }
+    // Cluster 11 is bad and the source ends inside cluster 13: the error is that of the first of the two, not
+    // of the whole run.
+    let src = Damaged {
+        inner: &mem,
+        fail_at: img.cluster_off(11) + 7,
+        fail_len: 1,
+        cut: img.cluster_off(13),
+    };
+    let vol = Volume::open(&src).unwrap();
+    let e = vol.resolve("run.bin").unwrap().unwrap();
+    let (mut one, mut two) = (vec![0u8; 10 * 512], vec![0u8; 10 * 512]);
+    let got = vol.read_file(&e, 0, &mut one);
+    assert_eq!(got, Err(Error::Source));
+    assert_eq!(got, ref_read(&vol, &e, 0, &mut two));
+}
+
 // ------------------------------------------------------------------------------------ differential
 
 struct Rng(u64);

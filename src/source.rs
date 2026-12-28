@@ -16,8 +16,10 @@ use crate::Error;
 /// The crate trusts `len` only as far as the volume must fit in it: it refuses a boot sector that
 /// claims more sectors than `len` holds, then reads below that bound. A source that lies, or that
 /// changes while it is being read, gets [`Error::Truncated`] or [`Error::Source`] back, never a
-/// panic. Reads are small and scattered (a 32-byte directory entry, a 2- or 4-byte FAT entry, up
-/// to one cluster of file data), so a source over a slow medium should cache.
+/// panic. Reads are scattered and mostly small (up to 256 bytes of directory entries, up to 132 bytes
+/// of the FAT, and file data: the clusters that follow each other on the volume in one request, as far
+/// as the caller's buffer needs), so a source over a slow medium should cache. A source need not serve
+/// a long request: when one fails, the reader asks again in pieces no longer than a cluster.
 pub trait ByteSource {
     /// The length of the volume in bytes. The reader never reads at or past it.
     fn len(&self) -> u64;
