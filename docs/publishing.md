@@ -25,7 +25,7 @@ Both manifests carry an `include` allow-list (so nothing new ships by accident),
 fatkit` was run locally on a clean tree (it uploads nothing; `cargo publish --dry-run` refuses a `publish = false` crate,
 so it is not the check) and the packaged crate **verifies** (it builds from its own tarball).
 
-- **`fatkit` ships (56 files at 0.1.1):** `src/`, `tests/` (including the env-gated tests, which skip without their environment
+- **`fatkit` ships (64 files as of 53c9404):** `examples/`, `src/`, `tests/` (including the env-gated tests, which skip without their environment
   variables), `docs/layout.md`, `msrv.md`, `sources.md`, `publishing.md`, `tools/make_fixtures.ps1` and
   `tools/populate.py` (the generator of the test volumes, not its output), `README.md` (the crate documentation),
   `CHANGELOG.md`, `ROADMAP.md`, `PLAN.md`, `CONTRIBUTING.md`, `LICENSE`, the lint and toolchain files, `Cargo.toml`,
