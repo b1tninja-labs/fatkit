@@ -694,6 +694,30 @@ fn chunks_never_read_past_the_end_of_the_root_region_or_of_a_cluster() {
 }
 
 #[test]
+fn the_fat_window_stops_at_the_end_of_the_fat() {
+    // FAT16 with 4,606 clusters: 4,608 entries of 2 bytes fill 18 sectors exactly, so the last span ends where
+    // the FAT does and the window's 4 extra bytes would belong to the next region.
+    let mut img = Img::new(K::F16, 4_606, 1);
+    let clusters: Vec<u32> = (4_500..=4_607).collect();
+    img.chain(&clusters);
+    let spy = Spy::new(&img.src);
+    let vol = Volume::open(&spy).unwrap();
+    spy.take();
+    let g = *vol.geometry();
+    assert_eq!(g.fat_bytes, 4_608 * 2, "the FAT has no slack");
+    let walked: Vec<u32> = chain::Chain::new(vol.source(), &g, 4_500)
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(walked, clusters);
+    // Entries 4,500 to 4,607 lie at FAT offsets 9,000 to 9,215: the spans at 8,960 and 9,088.
+    let want = vec![
+        (img.fat_off + 8_960, WINDOW),
+        (img.fat_off + 9_088, SPAN as usize),
+    ];
+    assert_eq!(spy.take(), want);
+}
+
+#[test]
 fn a_fat12_chain_across_window_edges_costs_one_read_per_window() {
     // FAT12 entry n sits at n + n / 2: entry 85 is at 127 and 128, straddling the edge of the first span.
     let mut img = Img::new(K::F12, 1_500, 1);

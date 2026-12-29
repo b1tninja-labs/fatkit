@@ -21,14 +21,15 @@ Fixed:
   that serves no request longer than a cluster still reads, and the error is that of the first failing cluster (the
   multi-cluster request below was new in this unreleased version);
 
-Changed (no public signature, default behaviour or error result changes):
+Changed (no public signature or default behaviour changes):
 
 - far fewer source reads (`fat.perf`): a directory listing reads its entries in chunks of up to 8 slots (256 bytes in
   a fixed buffer in the iterator, never past a cluster or the end of the root region), a chain walk reads the FAT
   through a 132-byte window, and a file read takes contiguous clusters in one request. A 65,535-entry directory on
   512-byte clusters went from 69,631 reads to 8,320, a 60,000-cluster chain walk from 60,000 to 938, and the whole-tree
   walk of the dosfstools FAT12, FAT16 and FAT32 volumes from 700, 691 and 726 reads to 90, 90 and 98. A source that
-  fails part-way gives the same entries and the same error at the same place as before. The buffers are small on
+  fails the same bytes every time gives the same entries and the same error at the same place as before; a failed
+  bulk read is asked again in smaller pieces, so a transient failure can now succeed. The buffers are small on
   purpose: a tree walk holds one iterator per level, and a debug build of a 120-deep walk needs 640 to 768 KiB of
   stack (512 to 640 KiB before).
 
