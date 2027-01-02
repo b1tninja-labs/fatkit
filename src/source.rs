@@ -20,6 +20,9 @@ use crate::Error;
 /// of the FAT, and file data: the clusters that follow each other on the volume in one request, as far
 /// as the caller's buffer needs), so a source over a slow medium should cache. A source need not serve
 /// a long request: when one fails, the reader asks again in pieces no longer than a cluster.
+///
+/// The reader reads FAT and directory data in small blocks and works from a block after reading it,
+/// so a source whose bytes change during a walk may be seen slightly stale.
 pub trait ByteSource {
     /// The length of the volume in bytes. The reader never reads at or past it.
     fn len(&self) -> u64;
