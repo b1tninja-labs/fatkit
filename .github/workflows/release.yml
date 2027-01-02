@@ -1,6 +1,7 @@
 name: release
 # Publishes to crates.io with Trusted Publishing (OIDC): no API token is stored in this repository.
-# It runs only when a version tag is pushed, and only after the same checks as `ci` pass.
+# It runs only when a version tag is pushed, and publishes only after the `verify` job passes: the tagged commit is on
+# main, the checks `ci` runs (including the 1.85 MSRV run) and the `fatkit-allocprobe` tests.
 # See docs/publishing.md for the one-time setup on crates.io and GitHub. While `publish = false` is set in a member's
 # Cargo.toml, `cargo publish` refuses that member, which is the intended safety. `fatkit-allocprobe` holds the only
 # `unsafe` impl (a counting allocator), stays `publish = false` permanently and is never published here.
@@ -14,6 +15,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0 # the history and origin/main, for the check below
+      - name: The tagged commit is on main
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
@@ -29,6 +34,12 @@ jobs:
       - run: cargo doc --no-deps --workspace
         env:
           RUSTDOCFLAGS: -D warnings
+      # `rust-toolchain.toml` selects stable, so the MSRV run names its toolchain, as `ci` does.
+      - run: rustup toolchain install 1.85 --profile minimal --no-self-update
+      - run: cargo +1.85 test
+      # Not a workspace member, so `cargo test --workspace` does not reach it.
+      - run: cargo test
+        working-directory: fatkit-allocprobe
       - run: cargo package --list -p fatkit
       - run: cargo package --list -p fatkit-cli
   publish:

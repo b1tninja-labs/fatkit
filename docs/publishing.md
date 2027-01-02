@@ -60,10 +60,13 @@ so it is not the check) and the packaged crate **verifies** (it builds from its 
 ## A release
 
 Bump `version` in both manifests (and the `fatkit` version in `fatkit-cli`'s dependency), commit, tag `v<version>` and
-push the tag. `.github/workflows/release.yml` checks the tag against both versions, runs the same checks as `ci`, runs
-`cargo package --list` for both crates, waits for the `release` environment approval, takes a short-lived token from
-`rust-lang/crates-io-auth-action` and runs `cargo publish -p fatkit`, then `cargo publish -p fatkit-cli`. A published
-version cannot be deleted from crates.io, only yanked, so the listing and the approval are the safety.
+push the tag. The tagged commit must already be on `main`. The `verify` job of `.github/workflows/release.yml` checks
+that it is (`git merge-base --is-ancestor` against `origin/main`), checks the tag against both versions, runs the same
+checks as `ci` (including `cargo +1.85 test`, the MSRV run), runs `cargo test` inside `fatkit-allocprobe/` and `cargo
+package --list` for both crates. Only if all of that passes does the `publish` job, which waits for the `release`
+environment approval, takes a short-lived token from `rust-lang/crates-io-auth-action` and runs `cargo publish -p
+fatkit`, then `cargo publish -p fatkit-cli`. A published version cannot be deleted from crates.io, only yanked, so the
+listing and the approval are the safety.
 
 ## Pinned actions
 
