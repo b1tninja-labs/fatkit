@@ -36,7 +36,7 @@ jobs:
           RUSTDOCFLAGS: -D warnings
       # `rust-toolchain.toml` selects stable, so the MSRV run names its toolchain, as `ci` does.
       - run: rustup toolchain install 1.85 --profile minimal --no-self-update
-      - run: cargo +1.85 test
+      - run: cargo +1.85 test --workspace
       # Not a workspace member, so `cargo test --workspace` does not reach it.
       - run: cargo test
         working-directory: fatkit-allocprobe
